@@ -1,5 +1,8 @@
 {
 	admin off
+	log default {
+		level {$CHATGO_LOG_LEVEL:ERROR}
+	}
 }
 
 (restgo) {

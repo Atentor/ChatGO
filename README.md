@@ -77,6 +77,8 @@ docker run -d --name chatgo --restart unless-stopped -p 8081:8080 -e RESTGO_URL=
 
 Abra `http://localhost:8081`. No Docker, `CHATGO_PORT` configura a porta interna do servidor e tem valor padrão `8080`. Para alterar somente a porta publicada no host, ajuste o primeiro número em `-p`.
 
+O nível mínimo dos logs do Caddy é definido por `CHATGO_LOG_LEVEL`. O padrão é `ERROR`. Use `WARN` para incluir avisos, `INFO` para acompanhar a operação ou `DEBUG` para diagnóstico detalhado. No Docker, passe a variável com `-e CHATGO_LOG_LEVEL=WARN`. No EasyPanel, defina a variável no ambiente do serviço ChatGO e faça um novo deploy.
+
 Para um RestGo executado no host do Docker Desktop, use o endereço `http://host.docker.internal` com a porta do RestGo. Se o RestGo estiver em outro contêiner, conecte ambos à mesma rede Docker e use o nome e a porta interna do serviço RestGo.
 
 O Caddy serve o frontend e encaminha ao RestGo os caminhos e métodos usados pelo ChatGO, removendo o prefixo `/api`. Nas configurações Realtime do RestGo, autorize a origem pública do ChatGO, incluindo protocolo e porta quando necessário. Publique a central por HTTPS e habilite o upgrade WebSocket em `/api/realtime`. O navegador usa a sessão individual de cada atendente. Mantenha credenciais administrativas, chaves do servidor e credenciais de banco exclusivamente no RestGo.
