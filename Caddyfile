@@ -2,13 +2,26 @@
 	admin off
 }
 
+(restgo) {
+	reverse_proxy {args[0]} {$RESTGO_URL} {
+		header_up Host {upstream_hostport}
+	}
+}
+
 http://:{$CHATGO_PORT:8080} {
 	encode zstd gzip
 
 	handle_path /api/* {
-		reverse_proxy {
-			to {$RESTGO_URL}
-			header_up Host {upstream_hostport}
+		route {
+			@reserved path /whatsapp/admin/* /whatsapp/sessions/*
+			respond @reserved 404
+			@unexpectedUpgrade {
+				header Upgrade *
+				not path /realtime
+			}
+			respond @unexpectedUpgrade 404
+			import proxy-allowlist.caddy
+			respond 404
 		}
 	}
 

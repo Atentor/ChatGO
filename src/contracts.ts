@@ -6,6 +6,7 @@ export interface AuthUser {
   active: boolean;
   emailConfirmed: boolean;
   privilegeTag?: string;
+  isMaster?: boolean;
 }
 
 export interface AuthSession {
@@ -16,6 +17,8 @@ export interface AuthSession {
   user: AuthUser;
   planToken?: string;
 }
+
+export type AttendanceView = 'mine' | 'queue' | 'history';
 
 export interface WhatsAppSession {
   slug: string;

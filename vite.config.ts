@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
+import { allowsProxyRequest } from './proxy-routes.ts'
 
 function requireEnv(env: Record<string, string>, name: string) {
   const value = env[name]?.trim()
@@ -9,7 +10,9 @@ function requireEnv(env: Record<string, string>, name: string) {
 
 export default defineConfig(({ command, mode, isPreview }) => {
   const plugins = [react()]
-  if (command === 'build') return { plugins }
+  if (command === 'build') {
+    return { plugins, build: { license: { fileName: 'THIRD-PARTY-LICENSES.txt' } } }
+  }
 
   const env = loadEnv(mode, process.cwd(), ['CHATGO_', 'RESTGO_URL'])
   const target = requireEnv(env, 'RESTGO_URL')
@@ -31,6 +34,10 @@ export default defineConfig(({ command, mode, isPreview }) => {
       target,
       changeOrigin: upstream.protocol === 'https:' || !loopback,
       ws: true,
+      bypass(req) {
+        const path = (req.url ?? '').split('?', 1)[0].slice('/api'.length)
+        if (!allowsProxyRequest(req.method ?? '', path) || (req.headers.upgrade && path !== '/realtime')) return false
+      },
       rewrite: path => path.replace(/^\/api/, ''),
     },
   }

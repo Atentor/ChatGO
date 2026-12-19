@@ -3,6 +3,7 @@
 !package-lock.json
 !tsconfig.json
 !vite.config.ts
+!proxy-routes.ts
 !index.html
 !src/
 !src/**
@@ -11,5 +12,6 @@
 !public/
 !public/**
 !Dockerfile
+!LICENSE
 !Caddyfile
 !docker-entrypoint.sh

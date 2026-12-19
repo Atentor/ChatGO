@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeftRight, BookUser, ChevronDown, ChevronRight, CircleAlert, Clock3, Inbox,
-  LoaderCircle, LogOut, MessageCircleMore, Plus, RefreshCw, Search, Wifi, WifiOff, X,
+  LayoutDashboard, LoaderCircle, LogOut, MessageCircleMore, Plus, RefreshCw, Search, Wifi, WifiOff, X,
 } from 'lucide-react'
 import type { RestGoApi } from './api'
 import type {
-  Attendance, AttendanceHistory, AuthUser, RealtimeEvent, WhatsAppSession,
+  Attendance, AttendanceHistory, AttendanceView, AuthUser, RealtimeEvent, WhatsAppSession,
 } from './contracts'
 import { Brand } from './Brand'
-import { Avatar, QueueAvatar, useAccountAvatar } from './Avatar'
+import { Avatar, ContactAvatar, useAccountAvatar } from './Avatar'
 import { ChannelSelector } from './ChannelSelector'
 import { ContactLookup } from './ContactLookup'
 import { ContactsPanel } from './ContactsPanel'
+import { MasterPanel } from './MasterPanel'
 import { createChatDraftStore } from './ChatPanel'
 import { ConversationPane, type ConversationSelection } from './ConversationPane'
 import { activityTime, attachmentLabel, displayNumber, errorText, splitMessageSignature } from './format'
 import { watchWhatsAppSession } from './realtime'
 
-type View = 'mine' | 'queue' | 'history'
+type Section = 'attendance' | 'contacts' | 'master'
 type Row = Attendance | AttendanceHistory
 type EventListener = (event: RealtimeEvent) => void
 type Preview = { id: number; text: string; kind: string; at: string }
@@ -50,8 +51,9 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   const [channelsBusy, setChannelsBusy] = useState(true)
   const [channelsError, setChannelsError] = useState('')
   const [channelReload, setChannelReload] = useState(0)
-  const [view, setView] = useState<View>('mine')
-  const [showContacts, setShowContacts] = useState(false)
+  const [view, setView] = useState<AttendanceView>('mine')
+  const [selectedSection, setSection] = useState<Section>(user.isMaster === true ? 'master' : 'attendance')
+  const section = selectedSection === 'master' && user.isMaster !== true ? 'attendance' : selectedSection
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [chat, setChat] = useState<ConversationSelection>()
@@ -71,6 +73,10 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }, [])
   const refreshQueue = useCallback(() => setRevision(previous => previous + 1), [])
   const currentChannel = channels.find(channel => channel.slug === slug)
+
+  useEffect(() => {
+    if (selectedSection !== section) setSection(section)
+  }, [section, selectedSection])
 
   useEffect(() => {
     const request = new AbortController()
@@ -203,7 +209,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }, [api, refreshQueue, slug])
 
   useEffect(() => {
-    if (!slug) return
+    if (!slug || section === 'master') return
     const request = new AbortController()
     void api.attendance(slug, { page: 1, pageSize: 1, assignment: 'queue' }, request.signal).then(result => {
       if (request.signal.aborted) return
@@ -215,7 +221,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       if (!request.signal.aborted) setWaitingQueue(undefined)
     })
     return () => request.abort()
-  }, [api, revision, slug])
+  }, [api, revision, section, slug])
 
   const [rows, setRows] = useState<Row[]>([])
   const [listBusy, setListBusy] = useState(true)
@@ -234,7 +240,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }, [api, query, slug, view])
 
   useEffect(() => {
-    if (!slug || showContacts) return
+    if (!slug || section !== 'attendance') return
     const request = new AbortController()
     moreRequest.current?.abort()
     setMoreBusy(false)
@@ -255,7 +261,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       request.abort()
       moreRequest.current?.abort()
     }
-  }, [listScope, readPage, revision, showContacts, slug])
+  }, [listScope, readPage, revision, section, slug])
 
   async function loadMore() {
     if (!hasMore || listBusy || moreBusy) return
@@ -284,8 +290,8 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
     setSlug(value)
   }
 
-  function changeView(next: View) {
-    setShowContacts(false)
+  function changeView(next: AttendanceView) {
+    setSection('attendance')
     setView(next)
     setSearch('')
     setQuery('')
@@ -325,7 +331,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       : 'Atualização periódica'
   const connected = providerOnline ?? (currentChannel ? currentChannel.state === 'connected' : undefined)
   const statusLabel = connected === false ? 'WhatsApp desconectado' : onlineLabel
-  const waitingLabel = waitingQueue?.slug === slug ? waitingQueue.label : ''
+  const waitingLabel = section !== 'master' && waitingQueue?.slug === slug ? waitingQueue.label : ''
   const name = user.fullName || user.email
 
   return (
@@ -347,17 +353,27 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
           </span>}
         </div>
       </header>
-      <div className={`workspace-content ${!showContacts && chat ? 'has-selection' : ''}`}>
+      <div className={`workspace-content ${section === 'attendance' && chat ? 'has-selection' : ''}`}>
         <nav className="workspace-rail" aria-label="Seções">
-          <button className={`rail-button ${!showContacts ? 'rail-active' : ''}`} onClick={() => changeView('mine')} title="Atendimentos" aria-label="Atendimentos" aria-pressed={!showContacts}><MessageCircleMore size={21} aria-hidden="true" /></button>
-          <button className={`rail-button ${showContacts ? 'rail-active' : ''}`} onClick={() => setShowContacts(true)} title="Contatos" aria-label="Contatos" aria-pressed={showContacts}><BookUser size={21} aria-hidden="true" /></button>
+          {user.isMaster === true && <button className={`rail-button ${section === 'master' ? 'rail-active' : ''}`} onClick={() => setSection('master')} title="Painel master" aria-label="Painel master" aria-pressed={section === 'master'}><LayoutDashboard size={21} aria-hidden="true" /></button>}
+          <button className={`rail-button ${section === 'attendance' ? 'rail-active' : ''}`} onClick={() => changeView('mine')} title="Atendimentos" aria-label="Atendimentos" aria-pressed={section === 'attendance'}><MessageCircleMore size={21} aria-hidden="true" /></button>
+          <button className={`rail-button ${section === 'contacts' ? 'rail-active' : ''}`} onClick={() => setSection('contacts')} title="Contatos" aria-label="Contatos" aria-pressed={section === 'contacts'}><BookUser size={21} aria-hidden="true" /></button>
           <div className="rail-account">
             <span title={name} aria-label={name}><Avatar name={name} seed={user.id} size="small" src={accountPhoto} /></span>
             <button className="rail-button" onClick={() => { void api.logout().catch(() => {}) }} title="Sair da conta" aria-label="Sair da conta"><LogOut size={19} /></button>
           </div>
         </nav>
-        {showContacts ? (
-          <ContactsPanel key={slug} api={api} slug={slug} channelsBusy={channelsBusy}
+        {section === 'master' ? (
+          <MasterPanel key={slug} api={api} slug={slug} channelName={currentChannel?.name ?? slug}
+            online={connected !== false} onConnected={() => setProviderOnline(true)} revision={revision}
+            channelsBusy={channelsBusy} channelsError={channelsError}
+            onReloadChannels={() => setChannelReload(value => value + 1)}
+            onOpenView={(next, row) => {
+              changeView(next)
+              if (row) selectRow(row)
+            }} />
+        ) : section === 'contacts' ? (
+          <ContactsPanel key={slug} api={api} slug={slug} channelsBusy={channelsBusy} online={connected !== false}
             onUpdated={() => { setNotice('Contato atualizado.'); refreshQueue() }} />
         ) : <>
         <section className="queue-panel" aria-label="Lista de atendimentos">
@@ -372,7 +388,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
               {search && <button type="button" className="icon-button" onClick={() => setSearch('')} aria-label="Limpar busca"><X size={15} /></button>}
             </label>
             <div className="queue-tabs" role="group" aria-label="Situação do atendimento">
-              {(Object.keys(views) as View[]).map(key => <button key={key} onClick={() => changeView(key)} aria-pressed={view === key} className={view === key ? 'tab-active' : ''}>{views[key].label}</button>)}
+              {(Object.keys(views) as AttendanceView[]).map(key => <button key={key} onClick={() => changeView(key)} aria-pressed={view === key} className={view === key ? 'tab-active' : ''}>{views[key].label}</button>)}
             </div>
           </header>
           <div className="queue-list" aria-busy={waitingForList || channelsBusy}>
@@ -388,7 +404,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
                         const timestamp = 'closedAt' in row ? row.closedAt : preview?.at || row.openedAt
                         return (
                           <button className={`queue-row ${selected ? 'queue-row-active' : ''}`} key={row.id} onClick={() => selectRow(row)} aria-current={selected ? 'true' : undefined}>
-                            <QueueAvatar api={api} slug={slug} jid={row.chatJid} name={contact} online={connected === true} />
+                            <ContactAvatar api={api} slug={slug} jid={row.chatJid} name={contact} online={connected === true} />
                             <span className="queue-row-body">
                               <span className="queue-row-line"><strong>{contact}</strong><time dateTime={timestamp}>{activityTime(timestamp)}</time></span>
                               <span className="queue-preview">{view !== 'history' && preview ? preview.text || attachmentLabel(preview.kind) : displayNumber(row.chatJid)}</span>

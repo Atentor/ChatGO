@@ -398,6 +398,7 @@
   border-radius: 8px;
   background: #fff8;
 }
+.chat-header > .chat-contact { border-color: transparent; }
 .chat-contact-summary { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-contact-summary > span:last-child { display: grid; min-width: 0; gap: 2px; }
 .chat-contact-summary strong { overflow-wrap: anywhere; color: var(--chat-ink); font-size: 13px; font-weight: 650; }

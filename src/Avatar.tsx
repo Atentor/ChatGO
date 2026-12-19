@@ -54,12 +54,13 @@ export function Avatar({ name, seed, size = 'normal', src }: {
   </span>
 }
 
-export function QueueAvatar({ api, slug, jid, name, online }: {
+export function ContactAvatar({ api, slug, jid, name, online, size }: {
   api: RestGoApi
   slug: string
   jid: string
   name: string
   online: boolean
+  size?: 'normal' | 'small'
 }) {
   const target = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(false)
@@ -74,5 +75,5 @@ export function QueueAvatar({ api, slug, jid, name, online }: {
     return () => observer.disconnect()
   }, [])
   const url = useContactAvatar(api, slug, jid, visible && online)
-  return <span className="queue-avatar-slot" ref={target}><Avatar name={name} seed={jid} src={url} /></span>
+  return <span className="contact-avatar-slot" ref={target}><Avatar name={name} seed={jid} size={size} src={url} /></span>
 }

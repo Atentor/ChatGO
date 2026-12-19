@@ -1,5 +1,5 @@
 import type {
-  AttachmentKind, Attendance, AttendanceDirectory, AttendanceHistory, AttendanceRoute, AuthSession,
+  AttachmentKind, Attendance, AttendanceDirectory, AttendanceHistory, AttendanceRoute, AuthSession, AuthUser,
   ConversationAttendance, CursorPage, ListPage, PresenceState, SendMessage, WhatsAppConversation,
   SavedContact, WhatsAppMessage, WhatsAppSession,
 } from "./contracts";
@@ -168,6 +168,8 @@ export class RestGoApi {
   private current = readStoredSession();
   private sessionEndMessage = "";
   private generation = 0;
+  private profileCheck = 0;
+  private lastAppliedProfile = 0;
   private sessionListeners = new Set<(session: AuthSession | null) => void>();
   private refreshing?: { token: string; exchange: Promise<AuthSession> };
   private contactAvatars = new Map<string, { photo: Promise<string | null>; expiresAt: number }>();
@@ -243,7 +245,7 @@ export class RestGoApi {
 
   private async refresh(previous: AuthSession, generation: number): Promise<AuthSession> {
     this.assertSession(generation);
-    if (this.current && this.current !== previous) return this.current;
+    if (this.current && this.current.refreshToken !== previous.refreshToken) return this.current;
     if (isExpired(previous.refreshExpiresAt)) {
       const error = expiredSession();
       this.endSession(error);
@@ -252,11 +254,11 @@ export class RestGoApi {
     try {
       const session = await this.exchangeRefreshToken(previous);
       this.assertSession(generation);
-      if (this.current === previous) this.setSession(session);
+      if (this.current?.refreshToken === previous.refreshToken) this.setSession(session);
       return session;
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.code === "attendant_required") && generation === this.generation) {
-        if (this.current && this.current !== previous) return this.current;
+        if (this.current && this.current.refreshToken !== previous.refreshToken) return this.current;
         this.endSession(error);
       }
       throw error;
@@ -311,7 +313,7 @@ export class RestGoApi {
     error = await errorFrom(response);
     this.assertSession(generation);
     if (error.code === "attendant_required" ||
-        (error.status === 401 && error.code !== "plan_validation_failed" && this.current === session)) {
+        (error.status === 401 && error.code !== "plan_validation_failed" && this.current?.token === session.token)) {
       this.endSession(error);
     }
     throw error;
@@ -328,8 +330,52 @@ export class RestGoApi {
     return (await this.read<{ data: T }>(path, options)).data;
   }
 
+  masterRequest<T>(resource: string, options?: RequestOptions): Promise<T> {
+    return this.read<T>(`/whatsapp/master/${resource}`, options);
+  }
+
+  async masterPairingQR(slug: string, signal: AbortSignal): Promise<Blob> {
+    const response = await this.request(`/whatsapp/master/sessions/${encodeURIComponent(slug)}/qr`, { signal });
+    const image = await response.blob();
+    if (image.type !== "image/png" || !image.size) {
+      throw new ApiError("O RestGo retornou um QR Code inválido.", response.status, "invalid_response");
+    }
+    return image;
+  }
+
   async validateAttendantSession(signal?: AbortSignal): Promise<void> {
-    await this.request("/auth/attendant/session", { signal });
+    const generation = this.generation;
+    const check = ++this.profileCheck;
+    const token = this.current?.token;
+    const applyRole = (isMaster: boolean) => {
+      const current = this.current;
+      if (this.generation !== generation || !current || check < this.lastAppliedProfile) return;
+      this.lastAppliedProfile = check;
+      if (current.user.isMaster !== isMaster) {
+        this.setSession({ ...current, user: { ...current.user, isMaster } });
+      }
+    };
+    try {
+      let isMaster: boolean | undefined;
+      try {
+        const { user } = await this.read<{ user: AuthUser }>("/auth/session", { signal });
+        if (!user || user.id !== this.current?.user.id) {
+          throw new ApiError("O RestGo retornou um perfil de sessão inválido.", 200, "invalid_response");
+        }
+        if (typeof user.isMaster === "boolean") isMaster = user.isMaster;
+      } catch (error) {
+        if (!(error instanceof ApiError && (error.status === 404 || error.status === 405))) throw error;
+      }
+      // Versões anteriores não identificam a sessão de atendente no perfil.
+      if (isMaster === undefined) await this.request("/auth/attendant/session", { signal });
+      signal?.throwIfAborted();
+      this.assertSession(generation);
+      // Uma renovação concorrente já trouxe o perfil junto das novas credenciais.
+      if (this.current?.token === token) applyRole(isMaster === true);
+    } catch (error) {
+      if (!signal?.aborted) applyRole(false);
+      throw error;
+    }
   }
 
   sessions(signal?: AbortSignal): Promise<WhatsAppSession[]> {

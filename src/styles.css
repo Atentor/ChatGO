@@ -338,8 +338,8 @@ svg { flex: none; }
 .avatar-small { min-width: 2.1rem; width: 2.1rem; height: 2.1rem; font-size: .74rem; }
 .avatar, .chat-contact-avatar { position: relative; overflow: hidden; }
 .avatar-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.queue-avatar-slot { display: flex; flex: none; }
-.queue-avatar-slot .avatar { min-width: 2.875rem; width: 2.875rem; height: 2.875rem; }
+.contact-avatar-slot { display: flex; flex: none; }
+.queue-row .contact-avatar-slot .avatar { min-width: 2.875rem; width: 2.875rem; height: 2.875rem; }
 .avatar-1 { background: #f4dfee; color: #874c75; }
 .avatar-2 { background: #dcebef; color: #356876; }
 .avatar-3 { background: #fae8d9; color: #875431; }

@@ -1,12 +1,12 @@
 # ChatGO
 
-Central web de atendimento humano no WhatsApp. Usa as contas e as sessões do RestGo, com fila por setor, atendimentos próprios e histórico de encerramentos.
+Central web de atendimento humano no WhatsApp. O ChatGO é o cliente web do RestGo, com fila por setor, transferência de conversas e histórico de encerramentos. Para usá-lo com sua equipe, configure uma instância do RestGo e vincule o ChatGO a ela por meio de `RESTGO_URL`.
 
 ## Executar localmente
 
 Use Node.js 22.12 ou superior e inicie o RestGo com a migração `000114` aplicada.
 
-Se ainda não houver um `.env`, copie o modelo com `Copy-Item .env.example .env`. Ajuste os valores conforme seu ambiente.
+Copie `.env.example` para `.env` com `Copy-Item .env.example .env` no PowerShell ou `cp .env.example .env` no Linux e macOS. Ajuste o endereço do seu RestGo.
 
 | Variável | Uso | Valor no exemplo |
 | --- | --- | --- |
@@ -36,21 +36,47 @@ Entre com uma conta ativa do RestGo cadastrada como atendente ativo e vinculada 
 
 O ChatGO recebe mensagens, recibos, mudanças na fila e eventos de conexão pelo WebSocket do RestGo. A presença do contato depende da opção da sessão e das informações disponibilizadas pelo WhatsApp. Login, ações e carregamento de histórico usam HTTP. Quando o WebSocket está indisponível, o aplicativo sincroniza por HTTP.
 
+## Painel master
+
+No RestGo com a migração `000122` aplicada, abra **WhatsApp → Atendentes**, edite o cadastro e marque **Usuário master**. Ao entrar no ChatGO, esse atendente abre diretamente o painel. Os botões **Atendimentos**, **Contatos** e **Painel master** na barra lateral permitem alternar entre as áreas.
+
+- **Visão geral** mostra a fila dos seus setores, seus atendimentos em andamento e seus encerramentos no canal selecionado. Clique em um indicador para abrir a lista completa na central ou em um contato para abrir a conversa. Acima de 50 registros o indicador exibe **50+**. Nesse caso, a distribuição por setor considera os primeiros 50 registros da fila.
+- **Atendentes** permite vincular uma conta ativa do RestGo ao atendimento. Clique em **Adicionar atendente**, busque a conta por nome ou e-mail, selecione os setores e salve. Use **Editar** para alterar a assinatura exibida nas mensagens, os setores ou a situação do atendente.
+- **Setores** permite criar e editar setores, definir nome e descrição, ativar ou desativar um setor e consultar os atendentes vinculados. Marque **Somente meus setores** para filtrar a lista.
+
+Os cadastros de atendentes e setores valem para toda a central, inclusive quando nenhum canal está selecionado. Essas duas abas exigem o RestGo com as rotas operacionais `/whatsapp/master/`. Desativar um atendente ou seu último setor ativo encerra o acesso dele ao ChatGO. A concessão do perfil master continua disponível no painel administrativo do RestGo.
+
+O ChatGO consulta o perfil ao entrar, ao voltar à aba e durante o uso. Se o RestGo retirar o perfil master, a próxima verificação fecha o painel e o atendente continua na central enquanto seu vínculo estiver ativo. Versões anteriores do RestGo que oferecem login de atendente e ainda omitem `user.isMaster` abrem a central de atendimento habitual.
+
+### Reconectar o WhatsApp
+
+Selecione o canal desconectado e clique em **Reconectar WhatsApp** no painel master. Se o vínculo com o telefone ainda estiver válido, o RestGo tenta retomar a conexão diretamente. Quando for necessário parear, o ChatGO exibe um QR Code. No telefone que usa esse número, abra **WhatsApp → Aparelhos conectados → Conectar um aparelho**, leia o código na tela e aguarde a confirmação da conexão. O código é temporário e o painel acompanha a renovação durante a tentativa.
+
+Esse fluxo requer o RestGo com as rotas `/whatsapp/master/sessions/{slug}/`. Se a sessão foi desvinculada definitivamente, crie uma nova instância no RestGo para parear o telefone.
+
 ## Hospedar com Docker
 
 Gere a imagem e defina `RESTGO_URL` ao iniciar o contêiner. A URL deve conter o protocolo e o endereço do RestGo, com a porta quando necessário. A mesma imagem pode ser usada em ambientes diferentes.
 
 ```powershell
 docker build -t chatgo .
-docker run -d --name chatgo --restart unless-stopped -p 8081:8080 -e RESTGO_URL=https://api.mercadofreela.com chatgo
+docker run -d --name chatgo --restart unless-stopped -p 8081:8080 -e RESTGO_URL=http://host.docker.internal:8080 chatgo
 ```
 
 Abra `http://localhost:8081`. No Docker, `CHATGO_PORT` configura a porta interna do servidor e tem valor padrão `8080`. Para alterar somente a porta publicada no host, ajuste o primeiro número em `-p`.
 
 Para um RestGo executado no host do Docker Desktop, use o endereço `http://host.docker.internal` com a porta do RestGo. Se o RestGo estiver em outro contêiner, conecte ambos à mesma rede Docker e use o nome e a porta interna do serviço RestGo.
 
-O Caddy serve o frontend e encaminha HTTP e WebSocket de `/api/*` ao RestGo, removendo o prefixo `/api` e preservando o `Origin` enviado pelo navegador. Nas configurações Realtime do RestGo, autorize a origem pública do ChatGO, incluindo protocolo e porta quando necessário. Para publicar em HTTPS, aponte o proxy da hospedagem para a porta do contêiner e habilite o upgrade WebSocket.
+O Caddy serve o frontend e encaminha ao RestGo os caminhos e métodos usados pelo ChatGO, removendo o prefixo `/api`. Nas configurações Realtime do RestGo, autorize a origem pública do ChatGO, incluindo protocolo e porta quando necessário. Publique a central por HTTPS e habilite o upgrade WebSocket em `/api/realtime`. O navegador usa a sessão individual de cada atendente. Mantenha credenciais administrativas, chaves do servidor e credenciais de banco exclusivamente no RestGo.
 
 ## Hospedar sem Docker
 
-Gere o frontend com `npm run build` e sirva `dist/`. No mesmo domínio, encaminhe `/api/*` ao RestGo removendo o prefixo `/api`. Preserve o `Origin` do navegador e suporte upgrade WebSocket em `/api/realtime`. Se o destino for um RestGo em outro domínio, encaminhe o `Host` do RestGo e autorize a origem do ChatGO nas configurações Realtime.
+Gere o frontend com `npm run build` e sirva `dist/`. No proxy reverso, aplique a mesma [lista de caminhos e métodos](proxy-routes.ts) usada pelo [Caddyfile](Caddyfile) da imagem Docker. Preserve o `Origin` do navegador e suporte upgrade WebSocket em `/api/realtime`. Se o destino for um RestGo em outro domínio, encaminhe o `Host` do RestGo e autorize a origem do ChatGO nas configurações Realtime.
+
+## Contribuir
+
+Instale as dependências com `npm ci`, faça a alteração e rode `npm run build` para verificar o TypeScript e a compilação de produção. Ao relatar problemas, use contatos e conversas fictícios. Informe falhas de segurança aos mantenedores em privado e mantenha tokens, QR Codes de pareamento e dados de clientes fora de issues e pull requests.
+
+## Licença
+
+O código do ChatGO é distribuído sob a [licença MIT](LICENSE). O RestGo é um serviço separado, com seus próprios termos. A distribuição web e a imagem Docker incluem `LICENSE.txt` e `THIRD-PARTY-LICENSES.txt` com os avisos do ChatGO e das dependências do frontend.

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookUser, CircleAlert, LoaderCircle, Pencil, RefreshCw, Search, X } from 'lucide-react'
 import { ApiError, type RestGoApi } from './api'
-import { Avatar } from './Avatar'
+import { ContactAvatar } from './Avatar'
 import type { SavedContact } from './contracts'
 import { displayNumber, errorText } from './format'
 import { SaveContactDialog } from './SaveContactDialog'
 
-export function ContactsPanel({ api, slug, channelsBusy, onUpdated }: {
+export function ContactsPanel({ api, slug, channelsBusy, online, onUpdated }: {
   api: RestGoApi
   slug: string
   channelsBusy: boolean
+  online: boolean
   onUpdated: () => void
 }) {
   const [search, setSearch] = useState('')
@@ -104,7 +105,8 @@ export function ContactsPanel({ api, slug, channelsBusy, onUpdated }: {
             <ul className="contacts-list">
               {rows.map(contact => (
                 <li key={contact.id} className="contact-row">
-                  <Avatar name={contact.name} seed={contact.phone} />
+                  <ContactAvatar api={api} slug={slug} jid={contact.chatJid || `${contact.phone}@s.whatsapp.net`}
+                    name={contact.name} online={online} />
                   <div className="contact-row-copy">
                     <strong>{contact.name}</strong>
                     <span>{displayNumber(`${contact.phone}@s.whatsapp.net`)}</span>
