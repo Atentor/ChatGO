@@ -1,7 +1,7 @@
 import type {
   AttachmentKind, Attendance, AttendanceDirectory, AttendanceHistory, AttendanceRoute, AuthSession,
   ConversationAttendance, CursorPage, ListPage, PresenceState, SendMessage, WhatsAppConversation,
-  WhatsAppMessage, WhatsAppSession,
+  SavedContact, WhatsAppMessage, WhatsAppSession,
 } from "./contracts";
 
 const sessionKey = "chatgo.session.v1";
@@ -166,12 +166,18 @@ export function attachmentKind(file: File): AttachmentKind {
 
 export class RestGoApi {
   private current = readStoredSession();
+  private sessionEndMessage = "";
   private generation = 0;
   private sessionListeners = new Set<(session: AuthSession | null) => void>();
   private refreshing?: { token: string; exchange: Promise<AuthSession> };
+  private contactAvatars = new Map<string, { photo: Promise<string | null>; expiresAt: number }>();
 
   get session(): AuthSession | null {
     return this.current;
+  }
+
+  get endedSessionMessage(): string {
+    return this.sessionEndMessage;
   }
 
   subscribeSession(listener: (session: AuthSession | null) => void): () => void {
@@ -180,6 +186,7 @@ export class RestGoApi {
   }
 
   private setSession(session: AuthSession | null): void {
+    if (!session || this.current?.user.id !== session.user.id) this.contactAvatars.clear();
     this.current = session;
     try {
       if (session) sessionStorage.setItem(sessionKey, JSON.stringify(session));
@@ -194,14 +201,29 @@ export class RestGoApi {
     if (generation !== this.generation) throw new DOMException("A sessão foi alterada.", "AbortError");
   }
 
+  private endSession(error: ApiError): void {
+    this.sessionEndMessage = error.code === "attendant_required" ? error.message
+      : "Sua sessão expirou ou seu acesso de atendente foi encerrado. Entre novamente.";
+    this.generation++;
+    this.setSession(null);
+  }
+
   async login({ email, password, planToken }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
     const generation = ++this.generation;
-    const response = await checkedResponse("/auth/token", {
+    const response = await fetchResponse("/auth/attendant/token", {
       method: "POST", body: { email: email.trim(), password, remember: false }, signal,
     });
+    if (!response.ok) {
+      const error = await errorFrom(response);
+      if (error.status === 404 || (error.status === 401 && error.message === translatedErrors["authentication required"])) {
+        throw new ApiError("O RestGo não disponibilizou o login de atendentes. Confira se a rota /auth/attendant/token está publicada.", error.status);
+      }
+      throw error;
+    }
     const credentials = await json<AuthSession>(response);
     this.assertSession(generation);
     const session = { ...credentials, planToken: planToken?.trim() || undefined };
+    this.sessionEndMessage = "";
     this.setSession(session);
     return session;
   }
@@ -223,9 +245,9 @@ export class RestGoApi {
     this.assertSession(generation);
     if (this.current && this.current !== previous) return this.current;
     if (isExpired(previous.refreshExpiresAt)) {
-      this.generation++;
-      this.setSession(null);
-      throw expiredSession();
+      const error = expiredSession();
+      this.endSession(error);
+      throw error;
     }
     try {
       const session = await this.exchangeRefreshToken(previous);
@@ -233,11 +255,9 @@ export class RestGoApi {
       if (this.current === previous) this.setSession(session);
       return session;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401 && generation === this.generation) {
+      if (error instanceof ApiError && (error.status === 401 || error.code === "attendant_required") && generation === this.generation) {
         if (this.current && this.current !== previous) return this.current;
-        this.generation++;
-        this.setSession(null);
-        throw expiredSession();
+        this.endSession(error);
       }
       throw error;
     }
@@ -246,6 +266,7 @@ export class RestGoApi {
   async logout(): Promise<void> {
     const session = this.current;
     this.generation++;
+    this.sessionEndMessage = "";
     this.setSession(null);
     if (!session) return;
     let credential = session;
@@ -253,7 +274,7 @@ export class RestGoApi {
       try {
         credential = await this.exchangeRefreshToken(session);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return;
+        if (error instanceof ApiError && (error.status === 401 || error.code === "attendant_required")) return;
         throw error;
       }
     }
@@ -276,6 +297,11 @@ export class RestGoApi {
     this.assertSession(generation);
     if (response.ok) return response;
     let error = await errorFrom(response);
+    this.assertSession(generation);
+    if (error.code === "attendant_required") {
+      this.endSession(error);
+      throw error;
+    }
     if (error.status !== 401 || error.code === "plan_validation_failed") throw error;
     options.signal?.throwIfAborted();
     session = await this.refresh(session, generation);
@@ -283,10 +309,10 @@ export class RestGoApi {
     this.assertSession(generation);
     if (response.ok) return response;
     error = await errorFrom(response);
-    if (error.status === 401 && error.code !== "plan_validation_failed" && this.current === session) {
-      this.generation++;
-      this.setSession(null);
-      throw expiredSession();
+    this.assertSession(generation);
+    if (error.code === "attendant_required" ||
+        (error.status === 401 && error.code !== "plan_validation_failed" && this.current === session)) {
+      this.endSession(error);
     }
     throw error;
   }
@@ -300,6 +326,10 @@ export class RestGoApi {
 
   private async data<T>(path: string, options?: RequestOptions): Promise<T> {
     return (await this.read<{ data: T }>(path, options)).data;
+  }
+
+  async validateAttendantSession(signal?: AbortSignal): Promise<void> {
+    await this.request("/auth/attendant/session", { signal });
   }
 
   sessions(signal?: AbortSignal): Promise<WhatsAppSession[]> {
@@ -346,9 +376,9 @@ export class RestGoApi {
   }
 
   sendMessage(slug: string, input: SendMessage, signal?: AbortSignal): Promise<WhatsAppMessage> {
-    const { chatJid, file, text = "", replyToMessageId, idempotencyKey } = input;
-    const kind = input.kind ?? (file ? attachmentKind(file) : "text");
-    let body: FormData | object = { chatJid, kind, text, replyToMessageId };
+    const { chatJid, file, text = "", replyToMessageId, reactionToMessageId, idempotencyKey } = input;
+    const kind = input.kind ?? (reactionToMessageId ? "reaction" : file ? attachmentKind(file) : "text");
+    let body: FormData | object = { chatJid, kind, text, replyToMessageId, reactionToMessageId };
     if (file) {
       const form = new FormData();
       form.set("chatJid", chatJid);
@@ -378,6 +408,58 @@ export class RestGoApi {
     const content = await response.blob();
     this.assertSession(generation);
     return content;
+  }
+
+  async accountAvatar(path: string, signal?: AbortSignal): Promise<Blob | null> {
+    if (!/^\/storage\/files\/[a-f0-9-]{36}\/download$/i.test(path)) return null;
+    const generation = this.generation;
+    const response = await this.request(path, { signal });
+    const image = await response.blob();
+    this.assertSession(generation);
+    return ['image/jpeg', 'image/png', 'image/webp'].includes(image.type) ? image : null;
+  }
+
+  contactAvatar(slug: string, chatJid: string): Promise<string | null> {
+    const key = `${slug}\u0000${chatJid}`;
+    const cached = this.contactAvatars.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.photo;
+
+    const entry = {
+      expiresAt: Date.now() + 5 * 60_000,
+      photo: this.data<{ avatarUrl: string | null }>(query(whatsapp(slug, "/contacts/avatar"), { chatJid }), { timeout: 8_000 })
+        .then(result => result.avatarUrl)
+        .catch(error => {
+          if (!(error instanceof ApiError && error.status === 404)) entry.expiresAt = Date.now() + 15_000;
+          return null;
+        }),
+    };
+    this.contactAvatars.delete(key);
+    this.contactAvatars.set(key, entry);
+    if (this.contactAvatars.size > 256) {
+      const oldest = this.contactAvatars.keys().next().value;
+      if (oldest !== undefined) this.contactAvatars.delete(oldest);
+    }
+    return entry.photo;
+  }
+
+  async saveContact(slug: string, name: string, phone: string, signal?: AbortSignal): Promise<void> {
+    try {
+      await this.request(whatsapp(slug, "/contacts"), { method: "POST", body: { name, phone }, signal });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && !error.code) {
+        throw new ApiError("Este RestGo ainda não disponibiliza o cadastro de contatos pelo atendimento.", 404);
+      }
+      throw error;
+    }
+  }
+
+  listContacts(slug: string, options: CursorOptions & { q?: string } = {}, signal?: AbortSignal): Promise<CursorPage<SavedContact>> {
+    const path = query(whatsapp(slug, "/contacts"), { before: options.before, limit: options.limit, q: options.q });
+    return this.read(path, { signal });
+  }
+
+  async updateContact(slug: string, id: number, name: string, phone: string, signal?: AbortSignal): Promise<SavedContact> {
+    return this.data(whatsapp(slug, `/contacts/${id}`), { method: "PUT", body: { name, phone }, signal });
   }
 
   realtimeTicket(signal?: AbortSignal): Promise<{ ticket: string; expiresAt: string }> {

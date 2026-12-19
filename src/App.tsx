@@ -1,12 +1,13 @@
-import { useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
   ChevronDown, CircleHelp, Eye, EyeOff, Headset, LoaderCircle, LockKeyhole,
   Mail, MessageCircleMore, ShieldCheck,
 } from 'lucide-react'
 import { RestGoApi } from './api'
-import { Brand } from './Brand'
+import { Brand, BrandIcon } from './Brand'
 import { errorText } from './format'
 import { Workspace } from './Workspace'
+import type { AuthUser } from './contracts'
 
 const api = new RestGoApi()
 
@@ -17,14 +18,57 @@ export function App() {
   )
 
   return session
-    ? <Workspace key={session.user.id} api={api} user={session.user} />
-    : <SignIn />
+    ? <AttendantWorkspace key={session.user.id} user={session.user} />
+    : <SignIn initialError={api.endedSessionMessage} />
 }
 
-function SignIn() {
+function AttendantWorkspace({ user }: { user: AuthUser }) {
+  const [validated, setValidated] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const request = new AbortController()
+    let checking = false
+    async function check() {
+      if (checking || request.signal.aborted || document.hidden) return
+      checking = true
+      try {
+        await api.validateAttendantSession(request.signal)
+        if (!request.signal.aborted) {
+          setValidated(true)
+          setError('')
+        }
+      } catch (failure) {
+        if (!request.signal.aborted && api.session) setError(errorText(failure))
+      } finally {
+        checking = false
+      }
+    }
+    const timer = window.setInterval(() => { void check() }, 5_000)
+    const checkVisibility = () => { void check() }
+    document.addEventListener('visibilitychange', checkVisibility)
+    void check()
+    return () => {
+      request.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', checkVisibility)
+    }
+  }, [])
+
+  if (validated) return <Workspace api={api} user={user} />
+  return (
+    <main className="workspace-empty session-check" aria-busy={!error}>
+      <h1>{error ? 'Sessão indisponível' : 'Verificando acesso'}</h1>
+      <p role="status">{error || 'Confirmando seu vínculo de atendente no RestGo.'}</p>
+      {error && <button className="button button-secondary" onClick={() => { void api.logout().catch(() => {}) }}>Voltar ao login</button>}
+    </main>
+  )
+}
+
+function SignIn({ initialError }: { initialError: string }) {
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(initialError)
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -50,7 +94,7 @@ function SignIn() {
       <section className="signin-form-area">
         <Brand />
         <div className="signin-content">
-          <div className="signin-icon"><Headset size={25} strokeWidth={1.7} /></div>
+          <BrandIcon className="signin-icon" />
           <h1>Entre na central</h1>
           <p>Acesse sua conta de atendente para continuar.</p>
           <form onSubmit={signIn}>

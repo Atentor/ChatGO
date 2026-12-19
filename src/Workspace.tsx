@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Clock3, Headset, Inbox,
+  ArrowLeftRight, BookUser, ChevronDown, ChevronRight, CircleAlert, Clock3, Inbox,
   LoaderCircle, LogOut, MessageCircleMore, Plus, RefreshCw, Search, Wifi, WifiOff, X,
 } from 'lucide-react'
 import type { RestGoApi } from './api'
@@ -8,15 +8,22 @@ import type {
   Attendance, AttendanceHistory, AuthUser, RealtimeEvent, WhatsAppSession,
 } from './contracts'
 import { Brand } from './Brand'
+import { Avatar, QueueAvatar, useAccountAvatar } from './Avatar'
+import { ChannelSelector } from './ChannelSelector'
+import { ContactLookup } from './ContactLookup'
+import { ContactsPanel } from './ContactsPanel'
 import { createChatDraftStore } from './ChatPanel'
 import { ConversationPane, type ConversationSelection } from './ConversationPane'
-import { activityTime, attachmentLabel, avatarTone, displayNumber, errorText, initials } from './format'
+import { activityTime, attachmentLabel, displayNumber, errorText, splitMessageSignature } from './format'
 import { watchWhatsAppSession } from './realtime'
 
 type View = 'mine' | 'queue' | 'history'
 type Row = Attendance | AttendanceHistory
 type EventListener = (event: RealtimeEvent) => void
 type Preview = { id: number; text: string; kind: string; at: string }
+const previewText = (text: string, direction: string) => (
+  direction === 'outgoing' ? splitMessageSignature(text)?.body ?? text : text
+)
 type Operation =
   | { type: 'open'; chat?: ConversationSelection }
   | { type: 'transfer' | 'close'; chat: ConversationSelection; ticket: Attendance }
@@ -28,10 +35,6 @@ const views = {
   history: { label: 'Encerrados', empty: 'Nenhum atendimento encerrado', hint: 'Os atendimentos que você encerrar ficam neste histórico.' },
 }
 
-function Avatar({ name, seed, size = 'normal' }: { name: string; seed: string; size?: 'normal' | 'small' }) {
-  return <span className={`avatar avatar-${avatarTone(seed)} avatar-${size}`}>{initials(name) || <Headset size={16} />}</span>
-}
-
 function storedChannel(user: string) {
   try {
     return sessionStorage.getItem(`chatgo.channel.${user}`) ?? ''
@@ -41,18 +44,21 @@ function storedChannel(user: string) {
 }
 
 export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
+  const accountPhoto = useAccountAvatar(api, user.avatarUrl)
   const [channels, setChannels] = useState<WhatsAppSession[]>([])
   const [slug, setSlug] = useState('')
   const [channelsBusy, setChannelsBusy] = useState(true)
   const [channelsError, setChannelsError] = useState('')
   const [channelReload, setChannelReload] = useState(0)
   const [view, setView] = useState<View>('mine')
+  const [showContacts, setShowContacts] = useState(false)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [chat, setChat] = useState<ConversationSelection>()
   const [operation, setOperation] = useState<Operation>()
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
+  const [waitingQueue, setWaitingQueue] = useState<{ slug: string; label: string }>()
   const [sync, setSync] = useState(0)
   const [connection, setConnection] = useState<Connection>('connecting')
   const [previews, setPreviews] = useState<Record<string, Preview>>({})
@@ -118,7 +124,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       void api.conversations(slug, { limit: 100 }, request.signal).then(result => {
         if (request.signal.aborted) return
         const fresh = { ...Object.fromEntries(result.data.map(row => [row.chatJid, {
-          id: row.lastMessageId, kind: row.lastKind, text: row.lastText, at: row.lastTimestamp,
+          id: row.lastMessageId, kind: row.lastKind, text: previewText(row.lastText, row.lastDirection), at: row.lastTimestamp,
         }])) }
         setPreviews(previous => {
           for (const [jid, item] of Object.entries(previous)) {
@@ -142,6 +148,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       onState(state) {
         transport = state
         setConnection(state)
+        if (state === 'denied') void api.validateAttendantSession(request.signal).catch(() => {})
       },
       onSubscribed() {
         refreshPreviews()
@@ -152,9 +159,9 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       onEvent(event) {
         if ('message' in event.data && event.data.message && event.event.startsWith('whatsapp.message.')) {
           const message = event.data.message
-          setPreviews(previous => {
+          if (message.kind !== 'reaction') setPreviews(previous => {
             if ((previous[message.chatJid]?.id ?? 0) > message.id) return previous
-            return { ...previous, [message.chatJid]: { id: message.id, kind: message.kind, text: message.text, at: message.timestamp } }
+            return { ...previous, [message.chatJid]: { id: message.id, kind: message.kind, text: previewText(message.text, message.direction), at: message.timestamp } }
           })
         }
         if (event.event === 'whatsapp.attendance.updated') {
@@ -195,6 +202,21 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
     }
   }, [api, refreshQueue, slug])
 
+  useEffect(() => {
+    if (!slug) return
+    const request = new AbortController()
+    void api.attendance(slug, { page: 1, pageSize: 1, assignment: 'queue' }, request.signal).then(result => {
+      if (request.signal.aborted) return
+      const label = result.data.length
+        ? result.has_more ? 'Atendimentos aguardando' : '1 atendimento aguardando'
+        : ''
+      setWaitingQueue({ slug, label })
+    }).catch(() => {
+      if (!request.signal.aborted) setWaitingQueue(undefined)
+    })
+    return () => request.abort()
+  }, [api, revision, slug])
+
   const [rows, setRows] = useState<Row[]>([])
   const [listBusy, setListBusy] = useState(true)
   const [listError, setListError] = useState('')
@@ -212,7 +234,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }, [api, query, slug, view])
 
   useEffect(() => {
-    if (!slug) return
+    if (!slug || showContacts) return
     const request = new AbortController()
     moreRequest.current?.abort()
     setMoreBusy(false)
@@ -233,7 +255,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       request.abort()
       moreRequest.current?.abort()
     }
-  }, [listScope, readPage, revision, slug])
+  }, [listScope, readPage, revision, showContacts, slug])
 
   async function loadMore() {
     if (!hasMore || listBusy || moreBusy) return
@@ -263,6 +285,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }
 
   function changeView(next: View) {
+    setShowContacts(false)
     setView(next)
     setSearch('')
     setQuery('')
@@ -302,38 +325,41 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       : 'Atualização periódica'
   const connected = providerOnline ?? (currentChannel ? currentChannel.state === 'connected' : undefined)
   const statusLabel = connected === false ? 'WhatsApp desconectado' : onlineLabel
+  const waitingLabel = waitingQueue?.slug === slug ? waitingQueue.label : ''
   const name = user.fullName || user.email
 
   return (
     <main className="workspace">
       <header className="workspace-header">
-        <Brand />
+        <Brand subtitle="Atentor" />
         <span className="header-rule" aria-hidden="true" />
         <span className="header-title">Central de atendimento</span>
+        <div className="header-queue-alert" aria-live="polite">
+          {waitingLabel && <button className="button queue-waiting-button" type="button"
+            onClick={() => changeView('queue')} title="Abrir fila de atendimento">
+            <Clock3 size={16} aria-hidden="true" /> {waitingLabel}
+          </button>}
+        </div>
         <div className="header-controls">
-          {channels.length > 0 && (
-            <label className="channel-select">
-              <span className="channel-icon"><MessageCircleMore size={16} /></span>
-              <select value={slug} onChange={event => changeChannel(event.target.value)} aria-label="Canal do WhatsApp">
-                {channels.map(channel => <option key={channel.slug} value={channel.slug}>{channel.name}</option>)}
-              </select>
-              <ChevronDown size={14} className="select-indicator" aria-hidden="true" />
-            </label>
-          )}
+          <ChannelSelector channels={channels} value={slug} onChange={changeChannel} />
           {slug && <span className={`connection-status ${connection === 'live' && connected !== false ? 'connection-live' : ''}`} title={statusLabel} role="status">
             {connected === false ? <WifiOff size={14} /> : <Wifi size={14} />} <span>{statusLabel}</span>
           </span>}
         </div>
       </header>
-      <div className={`workspace-content ${chat ? 'has-selection' : ''}`}>
+      <div className={`workspace-content ${!showContacts && chat ? 'has-selection' : ''}`}>
         <nav className="workspace-rail" aria-label="Seções">
-          <button className={`rail-button ${view !== 'history' ? 'rail-active' : ''}`} onClick={() => changeView('mine')} title="Atendimentos" aria-label="Atendimentos" aria-pressed={view !== 'history'}><Inbox size={21} /></button>
-          <button className={`rail-button ${view === 'history' ? 'rail-active' : ''}`} onClick={() => changeView('history')} title="Histórico de atendimentos" aria-label="Histórico de atendimentos" aria-pressed={view === 'history'}><Clock3 size={21} /></button>
+          <button className={`rail-button ${!showContacts ? 'rail-active' : ''}`} onClick={() => changeView('mine')} title="Atendimentos" aria-label="Atendimentos" aria-pressed={!showContacts}><MessageCircleMore size={21} aria-hidden="true" /></button>
+          <button className={`rail-button ${showContacts ? 'rail-active' : ''}`} onClick={() => setShowContacts(true)} title="Contatos" aria-label="Contatos" aria-pressed={showContacts}><BookUser size={21} aria-hidden="true" /></button>
           <div className="rail-account">
-            <span title={name} aria-label={name}><Avatar name={name} seed={user.id} size="small" /></span>
+            <span title={name} aria-label={name}><Avatar name={name} seed={user.id} size="small" src={accountPhoto} /></span>
             <button className="rail-button" onClick={() => { void api.logout().catch(() => {}) }} title="Sair da conta" aria-label="Sair da conta"><LogOut size={19} /></button>
           </div>
         </nav>
+        {showContacts ? (
+          <ContactsPanel key={slug} api={api} slug={slug} channelsBusy={channelsBusy}
+            onUpdated={() => { setNotice('Contato atualizado.'); refreshQueue() }} />
+        ) : <>
         <section className="queue-panel" aria-label="Lista de atendimentos">
           <header className="queue-header">
             <div className="queue-title">
@@ -362,7 +388,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
                         const timestamp = 'closedAt' in row ? row.closedAt : preview?.at || row.openedAt
                         return (
                           <button className={`queue-row ${selected ? 'queue-row-active' : ''}`} key={row.id} onClick={() => selectRow(row)} aria-current={selected ? 'true' : undefined}>
-                            <Avatar name={contact} seed={row.chatJid} />
+                            <QueueAvatar api={api} slug={slug} jid={row.chatJid} name={contact} online={connected === true} />
                             <span className="queue-row-body">
                               <span className="queue-row-line"><strong>{contact}</strong><time dateTime={timestamp}>{activityTime(timestamp)}</time></span>
                               <span className="queue-preview">{view !== 'history' && preview ? preview.text || attachmentLabel(preview.kind) : displayNumber(row.chatJid)}</span>
@@ -393,6 +419,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
               onTransfer={ticket => setOperation({ type: 'transfer', chat, ticket })}
               onClose={ticket => setOperation({ type: 'close', chat, ticket })}
               onClaim={() => operationDone('Atendimento assumido.', chat)}
+              onContactSaved={() => { setNotice('Contato salvo na agenda.'); refreshQueue() }}
             />
             : <div className="workspace-empty">
               <div className="empty-illustration"><span><MessageCircleMore size={34} strokeWidth={1.7} /></span><span /><span /></div>
@@ -401,6 +428,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
               {slug && <button className="button button-secondary" onClick={() => setOperation({ type: 'open' })}><Plus size={16} /> Novo atendimento</button>}
             </div>}
         </section>
+        </>}
       </div>
       {operation && currentChannel && <OperationDialog
         key={`${operation.type}:${operation.chat?.jid ?? ''}`}
@@ -427,8 +455,10 @@ function OperationDialog({ api, slug, operation, onDismiss, onDone }: {
   onDone: (message: string, chat?: ConversationSelection) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const phoneInput = useRef<HTMLInputElement>(null)
   const [directory, setDirectory] = useState<Awaited<ReturnType<RestGoApi['directory']>>>()
   const [phone, setPhone] = useState('')
+  const [contactName, setContactName] = useState('')
   const [department, setDepartment] = useState(operation.type === 'transfer' ? String(operation.ticket.departmentId) : '')
   const [attendant, setAttendant] = useState('')
   const [busy, setBusy] = useState(false)
@@ -516,7 +546,21 @@ function OperationDialog({ api, slug, operation, onDismiss, onDone }: {
           ? <p className="operation-text">Encerrar a conversa com <strong>{operation.chat.name}</strong>? O histórico ficará disponível em Encerrados.</p>
           : <>
             {operation.chat && <p className="operation-text">{operation.chat.name}</p>}
-            {!operation.chat && <label className="form-field"><span>Número de WhatsApp</span><input type="tel" value={phone} onChange={event => setPhone(event.target.value)} autoComplete="tel" placeholder="+55 (11) 99999-9999" required maxLength={28} /><small>Inclua o código do país e o DDD.</small></label>}
+            {!operation.chat && <>
+              <label className="form-field">
+                <span>Número de WhatsApp</span>
+                <input ref={phoneInput} type="tel" value={phone} onChange={event => {
+                  setPhone(event.target.value)
+                  setContactName('')
+                }} autoComplete="tel" placeholder="+55 (11) 99999-9999" required maxLength={28} disabled={busy} />
+                <small>{contactName || 'Inclua o código do país e o DDD.'}</small>
+              </label>
+              <ContactLookup key={slug} api={api} slug={slug} disabled={busy} onSelect={contact => {
+                setPhone(displayNumber(`${contact.phone}@s.whatsapp.net`))
+                setContactName(contact.name)
+                phoneInput.current?.focus()
+              }} />
+            </>}
             <label className="form-field"><span>Setor</span><span className="form-select">
               <select value={department} onChange={event => { setDepartment(event.target.value); setAttendant('') }} required disabled={loading || !directory || busy}>
                 <option value="">{loading ? 'Carregando setores…' : 'Selecione um setor'}</option>

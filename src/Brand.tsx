@@ -1,10 +1,17 @@
-import { MessageCircleMore } from 'lucide-react'
+import iconUrl from '../assets/FavIconSVG.svg'
 
-export function Brand() {
+export function BrandIcon({ className = 'brand-mark' }: { className?: string }) {
+  return <img className={className} src={iconUrl} alt="" />
+}
+
+export function Brand({ subtitle }: { subtitle?: string }) {
   return (
     <span className="brand">
-      <span className="brand-mark"><MessageCircleMore size={23} strokeWidth={2.1} /></span>
-      <span>Chat<span>GO</span></span>
+      <BrandIcon />
+      <span className="brand-text">
+        <span className="brand-name">Chat<span>GO</span></span>
+        {subtitle && <span className="brand-subtitle">{subtitle}</span>}
+      </span>
     </span>
   )
 }

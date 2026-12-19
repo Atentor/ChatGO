@@ -1,0 +1,19 @@
+{
+	admin off
+}
+
+http://:{$CHATGO_PORT:8080} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy {
+			to {$RESTGO_URL}
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	handle {
+		root * /srv
+		file_server
+	}
+}

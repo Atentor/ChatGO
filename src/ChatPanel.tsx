@@ -7,8 +7,11 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ApiError, attachmentKind } from './api';
-import type { WhatsAppMessage } from './contracts';
-import { attachmentLabel, errorText, initials } from './format';
+import { AvatarImage } from './Avatar';
+import { EmojiTrigger } from './EmojiTrigger';
+import type { SharedContact, WhatsAppMessage } from './contracts';
+import { attachmentLabel, displayNumber, errorText, initials, splitMessageSignature } from './format';
+import { messageReactions, reactionEmojiKey, type ReactionSummary } from './reactions';
 import './chat.css';
 
 export interface ChatAction {
@@ -24,6 +27,7 @@ export interface ChatSendInput {
   text: string;
   file?: File;
   replyToMessageId?: number;
+  reactionToMessageId?: number;
   idempotencyKey: string;
 }
 
@@ -34,6 +38,7 @@ type LoadMedia = (id: number, signal: AbortSignal) => Promise<Blob>;
 
 interface ChatPanelProps {
   title: string;
+  avatarUrl?: string | null;
   subtitle?: string;
   status?: { label: string; tone?: 'green' | 'purple' | 'amber' | 'neutral' };
   messages: ChatMessage[];
@@ -53,6 +58,7 @@ interface ChatPanelProps {
   onTyping?: (state: 'composing' | 'paused') => void;
   onSend?: (input: ChatSendInput) => Promise<ChatSendResult | void>;
   loadMedia?: LoadMedia;
+  onAddContact?: (contact: SharedContact) => void;
 }
 
 type Draft = {
@@ -160,9 +166,10 @@ function previewMime(message: ChatMessage) {
   };
   const types = accepted[message.kind as keyof typeof accepted];
   const contentType = message.mediaType?.split(';', 1)[0].trim().toLowerCase();
-  if (!types) return '';
-  if (!contentType) return types[0];
-  return types.includes(contentType) ? contentType : '';
+  if (contentType && contentType !== 'application/octet-stream') {
+    return Object.values(accepted).some(mimes => mimes.includes(contentType)) ? contentType : '';
+  }
+  return types?.[0] ?? '';
 }
 
 function saveFile(url: string, fileName: string) {
@@ -178,6 +185,8 @@ function ChatMedia({ message, loadMedia }: { message: ChatMessage; loadMedia?: L
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const attachment = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
   const objectUrl = useRef('');
   const mime = previewMime(message);
@@ -186,13 +195,15 @@ function ChatMedia({ message, loadMedia }: { message: ChatMessage; loadMedia?: L
 
   useEffect(() => () => {
     request.current?.abort();
-    URL.revokeObjectURL(objectUrl.current);
+    request.current = null;
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current = '';
   }, []);
 
-  async function openMedia() {
+  const openMedia = useCallback(async (download: boolean) => {
     if (!loadMedia || request.current) return;
-    if (url) {
-      saveFile(url, fileName);
+    if (objectUrl.current) {
+      if (download) saveFile(objectUrl.current, fileName);
       return;
     }
     const controller = new AbortController();
@@ -205,7 +216,7 @@ function ChatMedia({ message, loadMedia }: { message: ChatMessage; loadMedia?: L
       const source = mime ? blob.slice(0, blob.size, mime) : blob;
       objectUrl.current = URL.createObjectURL(source);
       setUrl(objectUrl.current);
-      if (!mime) saveFile(objectUrl.current, fileName);
+      if (download) saveFile(objectUrl.current, fileName);
     } catch (reason) {
       if (!controller.signal.aborted) {
         setError(errorText(reason));
@@ -216,27 +227,44 @@ function ChatMedia({ message, loadMedia }: { message: ChatMessage; loadMedia?: L
         setLoading(false);
       }
     }
-  }
+  }, [fileName, loadMedia, message.id, mime]);
+
+  useEffect(() => {
+    const node = attachment.current;
+    if (!node || !loadMedia || !mime || objectUrl.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void openMedia(false);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadMedia, mime, openMedia]);
+
+  const preview = url && !previewFailed;
+  const failPreview = () => setPreviewFailed(true);
+  const label = message.mediaName || messageLabel({ ...message, text: '' });
 
   return (
-    <div className="chat-attachment">
-      {url && mime.startsWith('image/') && <img src={url} alt={message.mediaName || messageLabel(message)} />}
-      {url && mime.startsWith('audio/') && <audio aria-label={message.mediaName || 'Áudio recebido'} src={url} controls />}
-      {url && mime.startsWith('video/') && <video aria-label={message.mediaName || 'Vídeo recebido'} src={url} controls playsInline />}
+    <div className="chat-attachment" ref={attachment}>
+      {preview && mime.startsWith('image/') && <img src={url} alt={label} onError={failPreview} />}
+      {preview && mime.startsWith('audio/') && <audio aria-label={label} src={url} controls preload="metadata" onError={failPreview} />}
+      {preview && mime.startsWith('video/') && <video aria-label={label} src={url} controls playsInline preload="metadata" onError={failPreview} />}
       <button
         type="button"
         className="chat-attachment-button"
-        onClick={() => void openMedia()}
+        onClick={() => void openMedia(true)}
         disabled={!loadMedia || loading}
-        aria-label={`${url || !mime ? 'Baixar' : 'Abrir'} ${message.mediaName || messageLabel(message)}`}
+        aria-label={`Baixar ${label}`}
       >
         <span className="chat-attachment-icon"><Icon size={18} /></span>
         <span className="chat-attachment-name">
-          <strong>{message.mediaName || messageLabel({ ...message, text: '' })}</strong>
-          <small>{fileSize(message.mediaSize) || (mime && !url ? 'Abrir anexo' : 'Baixar arquivo')}</small>
+          <strong>{label}</strong>
+          <small>{loading ? 'Carregando…' : fileSize(message.mediaSize) || 'Baixar arquivo'}</small>
         </span>
         {loading ? <LoaderCircle className="chat-spin" size={17} /> : <Download size={17} />}
       </button>
+      {previewFailed && <small className="chat-preview-unavailable">Prévia indisponível. Você ainda pode baixar o arquivo.</small>}
       {error && <span className="chat-inline-error" role="alert">{error}</span>}
     </div>
   );
@@ -283,6 +311,18 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{parts}</>;
 }
 
+function MessageText({ message, query }: { message: ChatMessage; query: string }) {
+  const text = messageLabel(message);
+  const signature = message.direction === 'outgoing' ? splitMessageSignature(text) : undefined;
+  return (
+    <p className="chat-message-text">
+      {signature
+        ? <><strong><Highlight text={signature.name} query={query} /></strong>{signature.body && <><br /><Highlight text={signature.body} query={query} /></>}</>
+        : <Highlight text={text} query={query} />}
+    </p>
+  );
+}
+
 interface MessageItemProps {
   message: ChatMessage;
   date: string;
@@ -298,25 +338,99 @@ interface MessageItemProps {
   register: (id: number, node: HTMLDivElement | null) => void;
   onJump: (id: number) => void;
   loadMedia?: LoadMedia;
+  onAddContact?: (contact: SharedContact) => void;
+  reactions?: ReactionSummary;
+  onReact?: ChatPanelProps['onSend'];
+}
+
+type ReactionAttempt = {
+  emoji: string;
+  key: string;
+  pendingId?: number;
+  canRetry?: boolean;
+  error?: string;
+};
+
+function ContactCards({ contacts, onAddContact }: {
+  contacts: SharedContact[];
+  onAddContact?: (contact: SharedContact) => void;
+}) {
+  return (
+    <div className="chat-contact-cards">
+      {contacts.map((contact, index) => (
+        <div className="chat-contact" key={index}>
+          <div className="chat-contact-summary">
+            <span className="chat-attachment-icon" aria-hidden="true"><UserPlus size={17} /></span>
+            <span>
+              <strong>{contact.name || 'Contato compartilhado'}</strong>
+              {!!contact.phones?.length && <small>{displayNumber(`${contact.phones[0]}@s.whatsapp.net`)}{contact.phones.length > 1 ? ` · +${contact.phones.length - 1}` : ''}</small>}
+            </span>
+          </div>
+          {onAddContact && <button type="button" className="chat-contact-action" onClick={() => onAddContact(contact)}>Adicionar contato</button>}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const MessageItem = memo(function MessageItem({
   message, date, removed, target, targetRemoved, title, highlighted, query,
-  canReply, sending, onReply, register, onJump, loadMedia,
+  canReply, sending, onReply, register, onJump, loadMedia, onAddContact, reactions, onReact,
 }: MessageItemProps) {
   const peer = message.direction === 'incoming';
   const groupSender = peer && message.chatJid.endsWith('@g.us') ? message.pushName || message.chatName : '';
   const className = `chat-message ${peer ? 'chat-incoming' : 'chat-outgoing'}${highlighted ? ' chat-match-current' : ''}`;
   const bindNode = useCallback((node: HTMLDivElement | null) => register(message.id, node), [register, message.id]);
+  const [reactionAttempt, setReactionAttempt] = useState<ReactionAttempt>();
+  const reactionInFlight = useRef(false);
+  const [reacting, setReacting] = useState(false);
+  const canAct = canReply && !removed && message.providerId && !['pending', 'failed', 'unknown'].includes(message.status);
+  const canReact = Boolean(canAct && onReact);
+  const confirmedReaction = reactions?.mine;
+
+  useEffect(() => {
+    if (reactionAttempt?.pendingId && confirmedReaction && confirmedReaction.id >= reactionAttempt.pendingId) {
+      setReactionAttempt(undefined);
+    }
+  }, [confirmedReaction, reactionAttempt?.pendingId]);
+
+  async function react(emoji: string, retry?: ReactionAttempt) {
+    if (!onReact || !canReact || reactionInFlight.current) return;
+    let attempt = retry;
+    if (!attempt) {
+      const alreadySelected = reactionEmojiKey(emoji) === reactionEmojiKey(confirmedReaction?.text ?? '');
+      attempt = { emoji: alreadySelected ? '' : emoji, key: crypto.randomUUID() };
+    }
+    reactionInFlight.current = true;
+    setReacting(true);
+    setReactionAttempt(undefined);
+    try {
+      const result = await onReact({ text: attempt.emoji, reactionToMessageId: message.id, idempotencyKey: attempt.key });
+      if (result?.status === 'pending') {
+        setReactionAttempt({ ...attempt, pendingId: result.id, canRetry: true });
+      } else if (result?.status === 'unknown' || result?.status === 'failed') {
+        setReactionAttempt({ ...attempt, canRetry: false, error: sendProblem(result.status) });
+      }
+    } catch (error) {
+      const canRetry = error instanceof ApiError && (error.status === 0 || error.code === 'invalid_response');
+      setReactionAttempt({ ...attempt, canRetry, error: errorText(error) });
+    } finally {
+      reactionInFlight.current = false;
+      setReacting(false);
+    }
+  }
 
   return (
     <li className="chat-message-item">
       {date && <div className="chat-date"><span>{date}</span></div>}
       <div className={className} ref={bindNode}>
-        {canReply && !removed && message.providerId && !['pending', 'failed', 'unknown'].includes(message.status) && (
-          <button type="button" className="chat-icon-button chat-reply-action" onClick={() => onReply(message)} disabled={sending} aria-label="Responder a esta mensagem" title="Responder">
-            <Reply size={17} />
-          </button>
+        {canAct && (
+          <div className="chat-message-actions">
+            <button type="button" className="chat-icon-button chat-reply-action" onClick={() => onReply(message)} disabled={sending} aria-label="Responder a esta mensagem" title="Responder">
+              <Reply size={17} />
+            </button>
+            {onReact && <EmojiTrigger reactions disabled={reacting || reactionAttempt?.canRetry} onSelect={emoji => { void react(emoji) }} />}
+          </div>
         )}
         <div className="chat-bubble">
           {groupSender && <strong className="chat-sender">{groupSender}</strong>}
@@ -331,7 +445,25 @@ const MessageItem = memo(function MessageItem({
                 ) : <div className="chat-quote"><span>Em resposta a uma mensagem anterior</span></div>
               )}
               {message.hasMedia && <ChatMedia message={message} loadMedia={loadMedia} />}
-              {(message.text || !message.hasMedia) && <p className="chat-message-text"><Highlight text={messageLabel(message)} query={query} /></p>}
+              {message.kind === 'contact'
+                ? <ContactCards contacts={message.sharedContacts?.length ? message.sharedContacts : [{ name: message.text }]} onAddContact={onAddContact} />
+                : (message.text || !message.hasMedia) && <MessageText message={message} query={query} />}
+              {!!reactions?.groups.length && <div className="chat-reaction-chips" aria-label="Reações">
+                {reactions.groups.map(group => group.mine && canReact
+                  ? <button key={group.emoji} type="button" className="chat-reaction-chip chat-reaction-mine"
+                    aria-label={`Remover reação ${group.emoji}`} title="Remover minha reação"
+                    disabled={reacting || reactionAttempt?.canRetry} onClick={() => { void react(group.emoji) }}>
+                    {group.emoji} {group.count}
+                  </button>
+                  : <span key={group.emoji} className={`chat-reaction-chip${group.mine ? ' chat-reaction-mine' : ''}`}>{group.emoji} {group.count}</span>)}
+              </div>}
+              {(reacting || reactionAttempt) && (
+                <div className="chat-reaction-status" role="status">
+                  {reacting ? 'Enviando reação…' : reactionAttempt?.error || 'Aguardando confirmação da reação.'}
+                  {reactionAttempt?.canRetry && canReact && <button type="button" onClick={() => { void react(reactionAttempt.emoji, reactionAttempt) }}>Verificar reação</button>}
+                  {reactionAttempt && <button type="button" onClick={() => setReactionAttempt(undefined)}>Fechar aviso</button>}
+                </div>
+              )}
             </>
           )}
           <div className="chat-message-meta">
@@ -346,9 +478,9 @@ const MessageItem = memo(function MessageItem({
 });
 
 export function ChatPanel({
-  title, subtitle, status, messages, loading, error, hasMore, loadingMore, onLoadMore,
+  title, avatarUrl, subtitle, status, messages, loading, error, hasMore, loadingMore, onLoadMore,
   onRetryHistory, onBack, actions = [], canCompose, composeHint, composerKey = title,
-  draftStore, typing, onTyping, onSend, loadMedia,
+  draftStore, typing, onTyping, onSend, loadMedia, onAddContact,
 }: ChatPanelProps) {
   const [localDraftStore] = useState(createChatDraftStore);
   const [searchKey, setSearchKey] = useState('');
@@ -356,6 +488,7 @@ export function ChatPanel({
   const [searchIndex, setSearchIndex] = useState(0);
   const [showLatest, setShowLatest] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
+  const messageList = useRef<HTMLOListElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -378,12 +511,13 @@ export function ChatPanel({
   const query = searchOpen ? searchText.trim().toLocaleLowerCase('pt-BR') : '';
   const who = /\p{L}/u.test(title) ? initials(title) : '';
 
-  const { visible, byProvider, revoked } = useMemo(() => {
+  const { visible, byProvider, revoked, reactions } = useMemo(() => {
     const sorted = [...messages].sort((first, second) => first.id - second.id);
     const byProvider = new Map(sorted.filter((message) => message.providerId).map((message) => [message.providerId, message]));
     const revoked = new Set(sorted.flatMap((message) => message.kind === 'revoked' && message.targetProviderId ? [message.targetProviderId] : []));
-    const visible = sorted.filter((message) => message.kind !== 'revoked' || !message.targetProviderId || !byProvider.has(message.targetProviderId));
-    return { visible, byProvider, revoked };
+    const visible = sorted.filter((message) => message.kind !== 'reaction' &&
+      (message.kind !== 'revoked' || !message.targetProviderId || !byProvider.has(message.targetProviderId)));
+    return { visible, byProvider, revoked, reactions: messageReactions(sorted) };
   }, [messages]);
 
   const matches = useMemo(() => query ? visible.filter((message) => (
@@ -425,6 +559,17 @@ export function ChatPanel({
     }
     previousLast.current = latestId;
   }, [composerKey, latestId, oldestId, loadingMore]);
+
+  useEffect(() => {
+    const history = historyRef.current;
+    const list = messageList.current;
+    if (!history || !list) return;
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current && !pendingAnchor.current) history.scrollTop = history.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [composerKey]);
 
   useLayoutEffect(() => {
     if (searchOpen) searchInput.current?.focus();
@@ -600,6 +745,24 @@ export function ChatPanel({
     }
   }
 
+  function insertEmoji(emoji: string) {
+    if (composeLocked) return;
+    const textarea = textArea.current;
+    const start = textarea?.selectionStart ?? draft.text.length;
+    const end = textarea?.selectionEnd ?? start;
+    const text = draft.text.slice(0, start) + emoji + draft.text.slice(end);
+    if (text.length > maxText) {
+      editDraft({ error: 'A mensagem atingiu o limite de 4.096 caracteres.' });
+      return;
+    }
+    editDraft({ text });
+    signalTyping(text);
+    requestAnimationFrame(() => {
+      textArea.current?.focus();
+      textArea.current?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  }
+
   function toggleSearch() {
     setSearchText('');
     setSearchIndex(0);
@@ -619,7 +782,10 @@ export function ChatPanel({
             <ArrowLeft size={20} />
           </button>
         )}
-        <span className="chat-contact-avatar" aria-hidden="true">{who || <MessageCircle size={20} />}</span>
+        <span className="chat-contact-avatar" aria-hidden="true">
+          {who || <MessageCircle size={20} />}
+          <AvatarImage src={avatarUrl} />
+        </span>
         <div className="chat-contact">
           <h2 title={title}>{title}</h2>
           {subtitle && <p title={subtitle}>{subtitle}</p>}
@@ -693,7 +859,7 @@ export function ChatPanel({
               <p>{loading ? 'Carregando histórico…' : 'Nenhuma mensagem nesta conversa'}</p>
             </div>
           )}
-          <ol className="chat-message-list" key={composerKey}>
+          <ol className="chat-message-list" key={composerKey} ref={messageList}>
             {visible.map((message, index) => {
               const removed = message.kind === 'revoked' || revoked.has(message.providerId);
               const target = !removed && message.targetProviderId ? byProvider.get(message.targetProviderId) : undefined;
@@ -703,7 +869,8 @@ export function ChatPanel({
                   removed={removed} target={target} targetRemoved={!!target && revoked.has(target.providerId)}
                   title={title} highlighted={highlightedId === message.id} query={query}
                   canReply={composeEnabled} sending={composeLocked} onReply={selectReply}
-                  register={registerMessage} onJump={jumpToMessage} loadMedia={loadMedia}
+                  register={registerMessage} onJump={jumpToMessage} loadMedia={loadMedia} onAddContact={onAddContact}
+                  reactions={reactions.get(message.providerId)} onReact={onSend}
                 />
               );
             })}
@@ -742,6 +909,7 @@ export function ChatPanel({
             <button type="button" className="chat-icon-button" aria-label="Anexar arquivo" title="Anexar arquivo" onClick={() => fileInput.current?.click()} disabled={composeLocked}>
               <Paperclip size={21} />
             </button>
+            <EmojiTrigger disabled={composeLocked} onSelect={insertEmoji} />
             <textarea
               ref={textArea}
               placeholder={draft.file ? 'Escreva uma legenda…' : 'Digite uma mensagem…'}

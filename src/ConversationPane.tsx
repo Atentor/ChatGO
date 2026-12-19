@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type RestGoApi } from './api'
+import { useContactAvatar } from './Avatar'
 import { ChatPanel, type ChatAction, type ChatDraftStore, type ChatSendInput } from './ChatPanel'
-import type { Attendance, ConversationAttendance, RealtimeEvent, WhatsAppMessage } from './contracts'
+import { SaveContactDialog } from './SaveContactDialog'
+import type { Attendance, ConversationAttendance, RealtimeEvent, SharedContact, WhatsAppMessage } from './contracts'
 import { displayNumber, errorText } from './format'
 
 export interface ConversationSelection {
@@ -29,6 +31,7 @@ interface ConversationPaneProps {
   onReopen: () => void
   onTransfer: (ticket: Attendance) => void
   onClose: (ticket: Attendance) => void
+  onContactSaved: () => void
 }
 
 function mergeMessages(previous: WhatsAppMessage[], incoming: WhatsAppMessage[]) {
@@ -42,7 +45,7 @@ function mergeMessages(previous: WhatsAppMessage[], incoming: WhatsAppMessage[])
     }
     const status = Date.parse(earlier.statusAt) > Date.parse(message.statusAt) ? earlier : message
     const content = (earlier.editedAt ?? '') > (message.editedAt ?? '') ? earlier : message
-    values.set(message.id, { ...content, status: status.status, statusAt: status.statusAt })
+    values.set(message.id, { ...content, reactions: message.reactions ?? earlier.reactions, status: status.status, statusAt: status.statusAt })
   }
   return [...values.values()].sort((left, right) => (
     left.timestamp.localeCompare(right.timestamp) || left.id - right.id
@@ -56,9 +59,10 @@ function hasMessage(value: unknown): value is WhatsAppMessage {
 
 export function ConversationPane({
   api, chat, userId, canSend, providerOnline, observePresence, draftStore, sync, attendanceRevision, subscribe,
-  onBack, onClaim, onReopen, onTransfer, onClose,
+  onBack, onClaim, onReopen, onTransfer, onClose, onContactSaved,
 }: ConversationPaneProps) {
   const { slug, jid } = chat
+  const contactPhoto = useContactAvatar(api, slug, jid, providerOnline !== false)
   const [messages, setMessages] = useState<WhatsAppMessage[]>([])
   const [cursor, setCursor] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -70,6 +74,7 @@ export function ConversationPane({
   const [claiming, setClaiming] = useState(false)
   const [typing, setTyping] = useState('')
   const [presence, setPresence] = useState('')
+  const [contact, setContact] = useState<SharedContact>()
   const knownMessages = useRef<WhatsAppMessage[]>([])
   const hasReadFirstPage = useRef(false)
   const olderRequest = useRef<AbortController>(undefined)
@@ -141,7 +146,7 @@ export function ConversationPane({
   useEffect(() => subscribe(event => {
     if ('message' in event.data && event.data.message.chatJid === jid) {
       accept([event.data.message])
-      if (event.event === 'whatsapp.message.received') setTyping('')
+      if (event.event === 'whatsapp.message.received' && event.data.message.kind !== 'reaction') setTyping('')
       return
     }
     if (!('chatJid' in event.data) || event.data.chatJid !== jid) return
@@ -167,7 +172,7 @@ export function ConversationPane({
     const request = new AbortController()
     function markCurrent() {
       if (document.hidden) return
-      const recent = messages.findLast(message => message.direction === 'incoming' && message.status === 'received')
+      const recent = messages.findLast(message => message.direction === 'incoming' && message.kind !== 'reaction' && message.status === 'received')
       if (!recent || readOnce.current.has(recent.id)) return
       readOnce.current.add(recent.id)
       void api.markRead(slug, recent.id, request.signal).catch(() => {
@@ -250,18 +255,26 @@ export function ConversationPane({
     : statusCurrent ? 'Assuma o atendimento para responder.'
       : canReopen ? 'Reabra o atendimento para responder.' : 'O atendimento não está disponível para sua conta.')
 
+  const loadMedia = useCallback((id: number, signal: AbortSignal) => api.media(slug, id, signal), [api, slug])
+
   return (
-    <ChatPanel
-      title={chat.name} subtitle={subtitle} status={status}
-      messages={messages} loading={loading} error={historyError}
-      hasMore={Boolean(cursor)} loadingMore={loadingMore}
-      onLoadMore={() => { void loadMore() }}
-      onRetryHistory={() => setAttempt(previous => previous + 1)}
-      actions={actions} onBack={onBack} canCompose={canCompose}
-      composeHint={hint} composerKey={`${slug}:${jid}`} draftStore={draftStore}
-      typing={typing} onSend={send}
-      onTyping={state => { void api.presence(slug, jid, state).catch(() => {}) }}
-      loadMedia={(id, signal) => api.media(slug, id, signal)}
-    />
+    <>
+      <ChatPanel
+        title={statusCurrent?.contactName || chat.name} avatarUrl={contactPhoto} subtitle={subtitle} status={status}
+        messages={messages} loading={loading} error={historyError}
+        hasMore={Boolean(cursor)} loadingMore={loadingMore}
+        onLoadMore={() => { void loadMore() }}
+        onRetryHistory={() => setAttempt(previous => previous + 1)}
+        actions={actions} onBack={onBack} canCompose={canCompose}
+        composeHint={hint} composerKey={`${slug}:${jid}`} draftStore={draftStore}
+        typing={typing} onSend={send}
+        onTyping={state => { void api.presence(slug, jid, state).catch(() => {}) }}
+        loadMedia={loadMedia} onAddContact={setContact}
+      />
+      {contact && <SaveContactDialog api={api} slug={slug} contact={contact}
+        onClose={() => setContact(undefined)}
+        onSaved={() => { setContact(undefined); onContactSaved() }}
+      />}
+    </>
   )
 }

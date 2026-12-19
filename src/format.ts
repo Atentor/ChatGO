@@ -40,6 +40,11 @@ export function attachmentLabel(kind: string) {
   return labels[kind] ?? 'Mensagem'
 }
 
+export function splitMessageSignature(text: string) {
+  const signature = /^\*([^*\r\n]+)\*(?:\n|$)/.exec(text)
+  return signature ? { name: signature[1], body: text.slice(signature[0].length) } : undefined
+}
+
 export function errorText(error: unknown) {
   if (error instanceof ApiError) return error.message
   if (error instanceof Error && error.message) return error.message

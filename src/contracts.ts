@@ -75,6 +75,26 @@ export interface WhatsAppConversation {
   lastTimestamp: string;
 }
 
+export interface SharedContact {
+  name: string;
+  phones?: string[];
+}
+
+export interface SavedContact {
+  id: number;
+  name: string;
+  phone: string;
+  chatJid: string;
+}
+
+export interface MessageReaction {
+  id: number;
+  text: string;
+  direction: MessageDirection;
+  senderJid: string;
+  timestamp: string;
+}
+
 export interface WhatsAppMessage {
   id: number;
   providerId: string;
@@ -91,6 +111,8 @@ export interface WhatsAppMessage {
   mediaName?: string;
   mediaSize?: number;
   hasMedia: boolean;
+  sharedContacts?: SharedContact[];
+  reactions?: MessageReaction[];
   targetProviderId?: string;
   timestamp: string;
   editedAt?: string;
@@ -101,10 +123,11 @@ export type PresenceState = "subscribe" | "composing" | "paused";
 
 export interface SendMessage {
   chatJid: string;
-  kind?: AttachmentKind | "text";
+  kind?: AttachmentKind | "text" | "reaction";
   text?: string;
   file?: File;
   replyToMessageId?: number;
+  reactionToMessageId?: number;
   idempotencyKey: string;
 }
 
