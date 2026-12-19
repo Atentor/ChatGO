@@ -17,6 +17,8 @@ import { createChatDraftStore } from './ChatPanel'
 import { ConversationPane, type ConversationSelection } from './ConversationPane'
 import { activityTime, attachmentLabel, displayNumber, errorText, splitMessageSignature } from './format'
 import { watchWhatsAppSession } from './realtime'
+import { NotificationCenter } from './NotificationCenter'
+import { useWorkspaceNotifications, type AttendanceNotification } from './useWorkspaceNotifications'
 
 type Section = 'attendance' | 'contacts' | 'master'
 type Row = Attendance | AttendanceHistory
@@ -29,6 +31,15 @@ type Operation =
   | { type: 'open'; chat?: ConversationSelection }
   | { type: 'transfer' | 'close'; chat: ConversationSelection; ticket: Attendance }
 type Connection = 'connecting' | 'live' | 'reconnecting' | 'unavailable' | 'denied'
+
+function incomingNotification(slug: string, jid: string, id: number, name: string | undefined, timestamp: string) {
+  return { id: `message:${slug}:${id}`, slug, jid, kind: 'message' as const,
+    title: 'Nova mensagem', body: name || displayNumber(jid), createdAt: Date.parse(timestamp) || Date.now() }
+}
+
+function notifiableMessage(direction: string, kind: string) {
+  return direction === 'incoming' && !['reaction', 'revoke', 'revoked'].includes(kind)
+}
 
 const views = {
   mine: { label: 'Meus', empty: 'Nenhum atendimento em andamento', hint: 'Assuma uma conversa da fila ou abra um atendimento.' },
@@ -73,6 +84,19 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }, [])
   const refreshQueue = useCallback(() => setRevision(previous => previous + 1), [])
   const currentChannel = channels.find(channel => channel.slug === slug)
+  const navigation = useRef<AbortController>(undefined)
+  const [pendingNotice, setPendingNotice] = useState<AttendanceNotification>()
+  const notifications = useWorkspaceNotifications(api, user.id, slug, section === 'attendance' ? chat?.jid : undefined,
+    item => { void openNotification(item) })
+  const deliver = notifications.deliver
+
+  useEffect(() => () => navigation.current?.abort(), [])
+
+  useEffect(() => {
+    if (channelsBusy || !pendingNotice) return
+    setPendingNotice(undefined)
+    void openNotification(pendingNotice)
+  }, [channelsBusy, pendingNotice])
 
   useEffect(() => {
     if (selectedSection !== section) setSection(section)
@@ -125,10 +149,18 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
     setPreviews({})
     let queueTimer: number | undefined
     let transport = 'connecting'
+    let lastPreviewId: number | undefined
+    let previewRequest = 0
 
     function refreshPreviews() {
+      const version = ++previewRequest
       void api.conversations(slug, { limit: 100 }, request.signal).then(result => {
-        if (request.signal.aborted) return
+        if (request.signal.aborted || version !== previewRequest) return
+        const watermark = lastPreviewId
+        if (watermark !== undefined) deliver(result.data
+          .filter(row => row.lastMessageId > watermark && notifiableMessage(row.lastDirection, row.lastKind))
+          .map(row => incomingNotification(slug, row.chatJid, row.lastMessageId, row.name, row.lastTimestamp)))
+        lastPreviewId = Math.max(watermark ?? 0, ...result.data.map(row => row.lastMessageId))
         const fresh = { ...Object.fromEntries(result.data.map(row => [row.chatJid, {
           id: row.lastMessageId, kind: row.lastKind, text: previewText(row.lastText, row.lastDirection), at: row.lastTimestamp,
         }])) }
@@ -163,8 +195,12 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
         setSync(previous => previous + 1)
       },
       onEvent(event) {
+        if (request.signal.aborted || event.data.sessionSlug !== slug) return
         if ('message' in event.data && event.data.message && event.event.startsWith('whatsapp.message.')) {
           const message = event.data.message
+          if (event.event === 'whatsapp.message.received' && notifiableMessage(message.direction, message.kind)) {
+            deliver([incomingNotification(slug, message.chatJid, message.id, message.chatName || message.pushName, message.timestamp)])
+          }
           if (message.kind !== 'reaction') setPreviews(previous => {
             if ((previous[message.chatJid]?.id ?? 0) > message.id) return previous
             return { ...previous, [message.chatJid]: { id: message.id, kind: message.kind, text: previewText(message.text, message.direction), at: message.timestamp } }
@@ -183,7 +219,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
 
     refreshPreviews()
     const poll = window.setInterval(() => {
-      if (transport === 'live' || document.hidden) return
+      if (transport === 'live' || transport === 'denied') return
       refreshPreviews()
       refreshChannelState()
       refreshQueue()
@@ -208,20 +244,56 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
     }
   }, [api, refreshQueue, slug])
 
+  const refreshAttendance = useRef<() => void>(undefined)
   useEffect(() => {
-    if (!slug || section === 'master') return
+    if (!slug) return
     const request = new AbortController()
-    void api.attendance(slug, { page: 1, pageSize: 1, assignment: 'queue' }, request.signal).then(result => {
+    let baseline: Map<number, Attendance> | undefined
+    let running = false
+    let pending = false
+    async function updateAttendance() {
+      const rows = new Map<number, Attendance>()
+      for (let page = 1; ; page++) {
+        const result = await api.attendance(slug, { page, pageSize: 200 }, request.signal)
+        if (request.signal.aborted) return
+        for (const row of result.data) rows.set(row.id, row)
+        if (!result.has_more || !result.data.length) break
+      }
       if (request.signal.aborted) return
-      const label = result.data.length
-        ? result.has_more ? 'Atendimentos aguardando' : '1 atendimento aguardando'
-        : ''
-      setWaitingQueue({ slug, label })
-    }).catch(() => {
-      if (!request.signal.aborted) setWaitingQueue(undefined)
-    })
-    return () => request.abort()
-  }, [api, revision, section, slug])
+      const previous = baseline
+      baseline = rows
+      let waiting = 0
+      const updates: Omit<AttendanceNotification, 'read'>[] = []
+      for (const row of rows.values()) {
+        if (!row.attendantId) waiting++
+        if (!previous) continue
+        const before = previous.get(row.id)
+        if (before?.openedAt === row.openedAt && before.departmentId === row.departmentId && before.attendantId === row.attendantId) continue
+        const assigned = row.attendantId === user.id
+        if (row.attendantId && !assigned) continue
+        updates.push({ id: `queue:${slug}:${row.id}:${row.openedAt}:${row.departmentId}:${assigned ? 'mine' : 'queue'}`,
+          kind: 'queue', slug, jid: row.chatJid, createdAt: Date.now(),
+          title: assigned ? 'Atendimento atribuído a você' : 'Novo atendimento na fila',
+          body: [row.contactName || displayNumber(row.chatJid), row.departmentName].filter(Boolean).join(' · ') })
+      }
+      deliver(updates)
+      setWaitingQueue({ slug, label: waiting > 1 ? `${waiting} atendimentos aguardando` : waiting ? '1 atendimento aguardando' : '' })
+    }
+    async function refresh() {
+      if (running) { pending = true; return }
+      running = true
+      do {
+        pending = false
+        try { await updateAttendance() } catch {
+          if (!request.signal.aborted) setWaitingQueue(undefined)
+        }
+      } while (!request.signal.aborted && pending)
+      running = false
+    }
+    refreshAttendance.current = () => { void refresh() }
+    return () => { request.abort(); refreshAttendance.current = undefined }
+  }, [api, slug, user.id])
+  useEffect(() => { refreshAttendance.current?.() }, [api, revision, slug, user.id])
 
   const [rows, setRows] = useState<Row[]>([])
   const [listBusy, setListBusy] = useState(true)
@@ -283,6 +355,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
 
   function changeChannel(value: string) {
     if (value === slug) return
+    navigation.current?.abort()
     setChat(undefined)
     setOperation(undefined)
     setSearch('')
@@ -291,6 +364,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }
 
   function changeView(next: AttendanceView) {
+    navigation.current?.abort()
     setSection('attendance')
     setView(next)
     setSearch('')
@@ -299,6 +373,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   }
 
   function selectRow(row: Row) {
+    navigation.current?.abort()
     setChat({
       slug,
       jid: row.chatJid,
@@ -307,6 +382,53 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
       ticket: 'closedAt' in row ? undefined : row,
       closedAt: 'closedAt' in row ? row.closedAt : undefined,
     })
+  }
+
+  async function openNotification(item?: AttendanceNotification) {
+    navigation.current?.abort()
+    if (!item) { changeView('mine'); refreshQueue(); return }
+    if (channelsBusy) { setPendingNotice(item); return }
+    if (!channels.some(channel => channel.slug === item.slug && channel.canRead)) {
+      setNotice('Este canal está indisponível para sua conta.')
+      return
+    }
+    const request = new AbortController()
+    navigation.current = request
+    try {
+      if (item.id.startsWith('queue-reminder:')) {
+        changeChannel(item.slug)
+        changeView('queue')
+        refreshQueue()
+        return
+      }
+      let jid = item.jid
+      if (!jid && item.kind === 'message') {
+        const messageId = Number(item.id.split(':')[2])
+        if (Number.isSafeInteger(messageId) && messageId > 0) jid = (await api.message(item.slug, messageId, request.signal)).chatJid
+      }
+      if (!jid && item.kind === 'queue') {
+        const id = item.conversationId ?? Number(item.id.split(':')[2])
+        for (let page = 1; Number.isSafeInteger(id) && id > 0; page++) {
+          const batch = await api.attendance(item.slug, { page, pageSize: 200 }, request.signal)
+          jid = batch.data.find(row => row.id === id)?.chatJid ?? ''
+          if (jid || !batch.has_more || !batch.data.length) break
+        }
+      }
+      if (!jid) {
+        changeChannel(item.slug)
+        changeView(item.kind === 'queue' && !item.id.endsWith(':mine') ? 'queue' : 'mine')
+        setNotice('Confira os atendimentos disponíveis no canal.')
+        return
+      }
+      const { attendance } = await api.attendanceStatus(item.slug, jid, request.signal)
+      if (request.signal.aborted) return
+      if (!attendance) { setNotice('Este atendimento já foi encerrado ou saiu dos seus setores.'); return }
+      changeChannel(item.slug)
+      changeView(attendance.attendantId === user.id ? 'mine' : 'queue')
+      setOperation(undefined)
+      setChat({ slug: item.slug, jid: attendance.chatJid, name: attendance.contactName || displayNumber(attendance.chatJid),
+        department: attendance.departmentName, ticket: attendance })
+    } catch (error) { if (!request.signal.aborted) setNotice(errorText(error)) }
   }
 
   function operationDone(message: string, nextChat?: ConversationSelection) {
@@ -337,9 +459,16 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   return (
     <main className="workspace">
       <header className="workspace-header">
-        <Brand subtitle="Atentor" />
-        <span className="header-rule" aria-hidden="true" />
-        <span className="header-title">Central de atendimento</span>
+        <div className="header-identity">
+          <Brand subtitle="Atentor" />
+          <span className="header-rule" aria-hidden="true" />
+          <div className="header-heading">
+            <span className="header-title">Central de atendimento</span>
+            {slug && <span className={`connection-status ${connection === 'live' && connected !== false ? 'connection-live' : ''}`} title={statusLabel} role="status">
+              {connected === false ? <WifiOff size={14} /> : <Wifi size={14} />} <span>{statusLabel}</span>
+            </span>}
+          </div>
+        </div>
         <div className="header-queue-alert" aria-live="polite">
           {waitingLabel && <button className="button queue-waiting-button" type="button"
             onClick={() => changeView('queue')} title="Abrir fila de atendimento">
@@ -347,10 +476,8 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
           </button>}
         </div>
         <div className="header-controls">
+          <NotificationCenter {...notifications.center} />
           <ChannelSelector channels={channels} value={slug} onChange={changeChannel} />
-          {slug && <span className={`connection-status ${connection === 'live' && connected !== false ? 'connection-live' : ''}`} title={statusLabel} role="status">
-            {connected === false ? <WifiOff size={14} /> : <Wifi size={14} />} <span>{statusLabel}</span>
-          </span>}
         </div>
       </header>
       <div className={`workspace-content ${section === 'attendance' && chat ? 'has-selection' : ''}`}>
@@ -454,7 +581,13 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
         onDismiss={() => setOperation(undefined)}
         onDone={operationDone}
       />}
-      {notice && <div className="toast" role="status"><span>{notice}</span><button className="icon-button" aria-label="Fechar aviso" onClick={() => setNotice('')}><X size={16} /></button></div>}
+      {notice ? <div className="toast" role="status"><span>{notice}</span><button className="icon-button" aria-label="Fechar aviso" onClick={() => setNotice('')}><X size={16} /></button></div>
+        : notifications.toast && <div className="toast activity-toast">
+          <button type="button" onClick={() => notifications.open(notifications.toast!.id)}>
+            <span role="status"><strong>{notifications.toast.title}</strong><span>{notifications.toast.body}</span></span>
+          </button>
+          <button type="button" className="icon-button" aria-label="Fechar notificação" onClick={notifications.dismissToast}><X size={16} /></button>
+        </div>}
     </main>
   )
 }

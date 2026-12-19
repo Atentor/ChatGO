@@ -1,3 +1,4 @@
+import { closeAccountNotifications } from "./browserNotifications";
 import type {
   AttachmentKind, Attendance, AttendanceDirectory, AttendanceHistory, AttendanceRoute, AuthSession, AuthUser,
   ConversationAttendance, CursorPage, ListPage, PresenceState, SendMessage, WhatsAppConversation,
@@ -188,9 +189,12 @@ export class RestGoApi {
   }
 
   private setSession(session: AuthSession | null): void {
+    const previousUser = this.current?.user.id;
+    if (previousUser && previousUser !== session?.user.id) void closeAccountNotifications(previousUser).catch(() => {});
     if (!session || this.current?.user.id !== session.user.id) this.contactAvatars.clear();
     this.current = session;
     try {
+      if (previousUser && previousUser !== session?.user.id) sessionStorage.removeItem(`chatgo.notifications.history.${previousUser}`);
       if (session) sessionStorage.setItem(sessionKey, JSON.stringify(session));
       else sessionStorage.removeItem(sessionKey);
     } catch {
@@ -334,6 +338,24 @@ export class RestGoApi {
     return this.read<T>(`/whatsapp/master/${resource}`, options);
   }
 
+  async pushPublicKey(signal?: AbortSignal): Promise<string> {
+    const { publicKey } = await this.data<{ publicKey: string }>("/whatsapp/notifications/key", { signal });
+    return publicKey;
+  }
+
+  async savePushSubscription(slug: string, subscription: PushSubscriptionJSON,
+    preferences: { messages: boolean; queue: boolean }, signal?: AbortSignal): Promise<void> {
+    await this.request(whatsapp(slug, "/notifications/subscription"), {
+      method: "PUT", body: { subscription, messages: preferences.messages, queue: preferences.queue }, signal,
+    });
+  }
+
+  async removePushSubscription(slug: string, endpoint: string, signal?: AbortSignal): Promise<void> {
+    await this.request(whatsapp(slug, "/notifications/subscription"), {
+      method: "DELETE", body: { endpoint }, signal,
+    });
+  }
+
   async masterPairingQR(slug: string, signal: AbortSignal): Promise<Blob> {
     const response = await this.request(`/whatsapp/master/sessions/${encodeURIComponent(slug)}/qr`, { signal });
     const image = await response.blob();
@@ -414,6 +436,10 @@ export class RestGoApi {
 
   conversations(slug: string, options: CursorOptions = {}, signal?: AbortSignal): Promise<CursorPage<WhatsAppConversation>> {
     return this.read(query(whatsapp(slug, "/conversations"), { before: options.before, limit: options.limit }), { signal });
+  }
+
+  message(slug: string, id: number, signal?: AbortSignal): Promise<WhatsAppMessage> {
+    return this.data(whatsapp(slug, `/messages/${id}`), { signal });
   }
 
   messages(slug: string, chatJid: string, options: CursorOptions = {}, signal?: AbortSignal): Promise<CursorPage<WhatsAppMessage>> {

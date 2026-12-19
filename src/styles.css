@@ -211,6 +211,8 @@ svg { flex: none; }
   background: var(--white);
   z-index: 2;
 }
+.header-identity { display: flex; align-items: center; gap: inherit; }
+.header-heading { display: grid; gap: .15rem; }
 .header-rule { height: 1.5rem; border-left: 1px solid var(--line); }
 .header-title { color: #554a67; font-size: .91rem; font-weight: 620; white-space: nowrap; }
 .header-controls { margin-left: auto; display: flex; align-items: center; gap: .8rem; min-width: 0; }
@@ -461,11 +463,13 @@ svg { flex: none; }
 .toast { position: fixed; bottom: 1rem; right: 1rem; z-index: 5; display: flex; align-items: center; gap: .55rem; max-width: min(26rem, calc(100vw - 2rem)); padding: .56rem .62rem .56rem .88rem; background: #38294f; color: #fff; border-radius: .72rem; box-shadow: 0 10px 26px #24193f29; font-size: .88rem; }
 .toast .icon-button { color: #fff; }
 .toast .icon-button:hover:not(:disabled) { color: #fff; background: #ffffff27; }
+.activity-toast { align-items: flex-start; }
+.activity-toast > button:first-child { min-width: 0; padding: .2rem .25rem; background: transparent; border: 0; text-align: left; color: inherit; }
+.activity-toast > button:first-child > span { display: grid; gap: .2rem; }
+.activity-toast > button:first-child span span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #f0e8f8; }
 
-@media (max-width: 1000px) {
-  .connection-status > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-}
 @media (max-width: 760px) {
+  .connection-status > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .signin { grid-template-columns: 1fr; }
   .signin-art { display: none; }
   .workspace { grid-template-rows: 3.5rem minmax(0, 1fr); }

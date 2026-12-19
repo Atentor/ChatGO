@@ -2,12 +2,12 @@
 const routes: Record<string, string[]> = {
   GET: [
     '/auth/session', '/auth/attendant/session', '/realtime',
-    '/storage/files/:uuid/download', '/whatsapp/sessions',
+    '/storage/files/:uuid/download', '/whatsapp/sessions', '/whatsapp/notifications/key',
     '/whatsapp/master/departments', '/whatsapp/master/attendants', '/whatsapp/master/attendant-users',
     '/whatsapp/master/sessions/:slug/status', '/whatsapp/master/sessions/:slug/qr',
     '/whatsapp/:slug/attendance', '/whatsapp/:slug/attendance/history', '/whatsapp/:slug/attendance/directory',
     '/whatsapp/:slug/attendance/status', '/whatsapp/:slug/conversations', '/whatsapp/:slug/messages',
-    '/whatsapp/:slug/messages/:id/media', '/whatsapp/:slug/contacts', '/whatsapp/:slug/contacts/avatar',
+    '/whatsapp/:slug/messages/:id', '/whatsapp/:slug/messages/:id/media', '/whatsapp/:slug/contacts', '/whatsapp/:slug/contacts/avatar',
   ],
   POST: [
     '/auth/attendant/token', '/auth/refresh', '/auth/logout', '/realtime/token',
@@ -17,9 +17,9 @@ const routes: Record<string, string[]> = {
   ],
   PUT: [
     '/whatsapp/master/attendants/:uuid', '/whatsapp/master/departments/:id',
-    '/whatsapp/:slug/attendance', '/whatsapp/:slug/contacts/:id',
+    '/whatsapp/:slug/attendance', '/whatsapp/:slug/contacts/:id', '/whatsapp/:slug/notifications/subscription',
   ],
-  DELETE: ['/whatsapp/:slug/attendance/:id'],
+  DELETE: ['/whatsapp/:slug/attendance/:id', '/whatsapp/:slug/notifications/subscription'],
 }
 
 const parameterPatterns: Record<string, string> = {

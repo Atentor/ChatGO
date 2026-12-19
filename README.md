@@ -36,6 +36,18 @@ Entre com uma conta ativa do RestGo cadastrada como atendente ativo e vinculada 
 
 O ChatGO recebe mensagens, recibos, mudanças na fila e eventos de conexão pelo WebSocket do RestGo. A presença do contato depende da opção da sessão e das informações disponibilizadas pelo WhatsApp. Login, ações e carregamento de histórico usam HTTP. Quando o WebSocket está indisponível, o aplicativo sincroniza por HTTP.
 
+## Notificações
+
+Clique no **sino** no cabeçalho da central. Em **Preferências**, escolha os avisos de mensagens recebidas e de atendimentos que entram na fila ou são atribuídos a você no canal selecionado. Clique em **Ativar avisos** e permita as notificações na janela do navegador. O convite pode ser adiado. Use **Testar notificação** para conferir a exibição na área de trabalho.
+
+Com a central em foco, uma nova atividade aparece como aviso clicável. A conversa que você já está lendo não gera um novo alerta de mensagem. O sino reúne até 60 avisos recentes, permite marcar como lidos e abre o atendimento se a conta ainda tiver acesso. As notificações do sistema usam texto genérico para preservar a conversa na tela bloqueada.
+
+Com **Fila e atribuições** e a entrega por Web Push ativadas, o sistema envia um lembrete a cada cinco minutos enquanto houver clientes aguardando nos seus setores do canal selecionado. Clicar no lembrete abre a fila.
+
+Em **Preferências**, confira o estado da entrega **com o ChatGO fechado** antes de fechar as abas. O Web Push exige HTTPS (ou localhost para desenvolvimento), suporte do navegador, acesso ao serviço de push do navegador e um RestGo com as rotas de inscrição. O servidor verifica o acesso da conta, o setor, a atribuição e o plano do canal antes do envio. A entrega depende de o sistema permitir ao navegador receber notificações em segundo plano. No Windows, confira **Configurações → Sistema → Notificações** e o modo **Não incomodar** se o aviso não aparecer. Se o navegador tiver bloqueado a permissão, altere **Notificações** para **Permitir** nas permissões do site.
+
+Fechar a aba mantém a inscrição durante a validade da sessão no RestGo. Sair da conta, perder o acesso ou expirar a sessão interrompe os envios. Ao reiniciar o RestGo, entre novamente no ChatGO para restabelecer a inscrição. O histórico da conversa e a fila continuam disponíveis para consulta na central mesmo que um aviso não seja entregue.
+
 ## Painel master
 
 No RestGo com a migração `000122` aplicada, abra **WhatsApp → Atendentes**, edite o cadastro e marque **Usuário master**. Ao entrar no ChatGO, esse atendente abre diretamente o painel. Os botões **Atendimentos**, **Contatos** e **Painel master** na barra lateral permitem alternar entre as áreas.
