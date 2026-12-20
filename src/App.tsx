@@ -3,11 +3,12 @@ import {
   ChevronDown, CircleHelp, Eye, EyeOff, Headset, LoaderCircle, LockKeyhole,
   Mail, MessageCircleMore, ShieldCheck,
 } from 'lucide-react'
-import { RestGoApi } from './api'
+import { ApiError, RestGoApi } from './api'
 import { Brand, BrandIcon } from './Brand'
 import { errorText } from './format'
 import { Workspace } from './Workspace'
 import type { AuthUser } from './contracts'
+import { SignUp } from './SignUp'
 
 const api = new RestGoApi()
 
@@ -66,6 +67,8 @@ function AttendantWorkspace({ user }: { user: AuthUser }) {
 }
 
 function SignIn({ initialError }: { initialError: string }) {
+  const [register, setRegister] = useState<'register' | 'invite' | 'confirm' | null>(null)
+  const [notice, setNotice] = useState('')
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(initialError)
@@ -83,6 +86,7 @@ function SignIn({ initialError }: { initialError: string }) {
         planToken: String(fields.get('planToken') ?? '').trim(),
       })
     } catch (failure) {
+      if (failure instanceof ApiError && failure.code === 'email_confirmation_required') setRegister('confirm')
       setError(errorText(failure))
     } finally {
       setBusy(false)
@@ -95,8 +99,13 @@ function SignIn({ initialError }: { initialError: string }) {
         <Brand />
         <div className="signin-content">
           <BrandIcon className="signin-icon" />
+          {register ? <SignUp api={api} initialMode={register} onBack={message => {
+            setRegister(null)
+            setError('')
+            setNotice(message)
+          }} /> : <>
           <h1>Entre na central</h1>
-          <p>Acesse sua conta de atendente para continuar.</p>
+          <p>{notice || 'Acesse sua conta para continuar.'}</p>
           <form onSubmit={signIn}>
             <label className="form-field">
               <span>E-mail</span>
@@ -116,7 +125,7 @@ function SignIn({ initialError }: { initialError: string }) {
               </span>
             </label>
             <details className="signin-plan">
-              <summary><CircleHelp size={15} /> Minha empresa usa token de plano <ChevronDown size={15} /></summary>
+              <summary><CircleHelp size={15} /> Acesso legado com token individual <ChevronDown size={15} /></summary>
               <label className="form-field">
                 <span>Token de plano</span>
                 <input name="planToken" type="password" autoComplete="off" placeholder="Token fornecido pela empresa" />
@@ -127,6 +136,11 @@ function SignIn({ initialError }: { initialError: string }) {
               {busy ? <><LoaderCircle size={17} className="spin" /> Entrando…</> : 'Entrar'}
             </button>
           </form>
+          <nav className="account-links" aria-label="Cadastro e convites">
+            <button type="button" disabled={busy} onClick={() => setRegister('register')}>Criar uma conta</button>
+            <button type="button" disabled={busy} onClick={() => setRegister('invite')}>Aceitar convite</button>
+          </nav>
+          </>}
         </div>
         <div className="signin-footer"><ShieldCheck size={16} /> Acesso pela sua conta RestGo</div>
       </section>

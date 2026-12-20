@@ -150,6 +150,9 @@ svg { flex: none; }
 .signin-plan[open] .form-field { margin-top: .65rem; }
 .signin-plan[open] summary svg:last-child { transform: rotate(180deg); }
 .signin-submit { min-height: 2.78rem; }
+.account-links { display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
+.account-links button { border: 0; padding: .35rem 0; background: transparent; color: var(--purple-dark); font-weight: 600; }
+.account-links button:hover { text-decoration: underline; }
 .signin-footer { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .83rem; }
 .signin-art {
   position: relative;

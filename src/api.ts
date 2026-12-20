@@ -2,7 +2,7 @@ import { closeAccountNotifications } from "./browserNotifications";
 import type {
   AttachmentKind, Attendance, AttendanceDirectory, AttendanceHistory, AttendanceRoute, AuthSession, AuthUser,
   ConversationAttendance, CursorPage, ListPage, PresenceState, SendMessage, WhatsAppConversation,
-  SavedContact, WhatsAppMessage, WhatsAppSession,
+  SavedContact, WhatsAppMessage, WhatsAppSession, ChatGoAccount,
 } from "./contracts";
 
 const sessionKey = "chatgo.session.v1";
@@ -144,7 +144,7 @@ async function checkedResponse(path: string, options?: RequestOptions): Promise<
 function headersFor(session: AuthSession, extras?: HeadersInit): Headers {
   const headers = new Headers(extras);
   headers.set("Authorization", `Bearer ${session.token}`);
-  if (session.planToken) headers.set("X-Token", session.planToken);
+  if ((!session.account || session.account.role === 'legacy') && session.planToken && !headers.has("X-Token")) headers.set("X-Token", session.planToken);
   return headers;
 }
 
@@ -165,6 +165,10 @@ export function attachmentKind(file: File): AttachmentKind {
   }
 }
 
+export interface ContactPhoto { url: string | null; retryAt?: number }
+
+interface ContactPhotoEntry { photo: Promise<ContactPhoto>; result?: ContactPhoto; expiresAt: number }
+
 export class RestGoApi {
   private current = readStoredSession();
   private sessionEndMessage = "";
@@ -173,7 +177,7 @@ export class RestGoApi {
   private lastAppliedProfile = 0;
   private sessionListeners = new Set<(session: AuthSession | null) => void>();
   private refreshing?: { token: string; exchange: Promise<AuthSession> };
-  private contactAvatars = new Map<string, { photo: Promise<string | null>; expiresAt: number }>();
+  private contactAvatars = new Map<string, ContactPhotoEntry>();
 
   get session(): AuthSession | null {
     return this.current;
@@ -214,6 +218,49 @@ export class RestGoApi {
     this.setSession(null);
   }
 
+  async registerAccount(input: {
+    role: 'owner' | 'attendant'; email: string; password: string; fullName: string;
+    companyName?: string; inviteCode?: string;
+  }, planToken?: string): Promise<ChatGoAccount> {
+    const response = await checkedResponse("/whatsapp/chatgo/register", {
+      method: "POST", body: input, headers: planToken ? { "X-Token": planToken } : undefined,
+    });
+    return (await json<{ data: ChatGoAccount }>(response)).data;
+  }
+
+  async acceptInvitation(email: string, password: string, inviteCode: string): Promise<void> {
+    await checkedResponse("/whatsapp/chatgo/accept", { method: "POST", body: { email, password, inviteCode } });
+  }
+
+  async resendCompanyConfirmation(email: string): Promise<void> {
+    await checkedResponse("/whatsapp/chatgo/confirmation", { method: "POST", body: { email } });
+  }
+
+  async createInvitation(email: string, departmentIds: number[]): Promise<{ inviteCode: string; expiresAt: string }> {
+    return this.data("/whatsapp/chatgo/invitations", { method: "POST", body: { email, departmentIds } });
+  }
+
+  async replaceCompanyPlan(token: string): Promise<void> {
+    await this.request("/whatsapp/chatgo/plan", { method: "PUT", headers: { "X-Token": token } });
+  }
+
+  async createCompanyChannel(name: string, slug: string): Promise<void> {
+    await this.request("/whatsapp/master/sessions", { method: "POST", body: { name, slug } });
+  }
+
+  private async companyAccount(credentials: AuthSession, signal?: AbortSignal): Promise<ChatGoAccount> {
+    const response = await fetchResponse("/whatsapp/chatgo/account", {
+      headers: { Authorization: `Bearer ${credentials.token}` }, signal,
+    });
+    if (response.status === 404 || response.status === 405) return { role: 'legacy', status: 'active' };
+    if (!response.ok) throw await errorFrom(response);
+    const { data } = await json<{ data: ChatGoAccount }>(response);
+    if (!data || !['owner', 'attendant', 'legacy'].includes(data.role) || data.status !== 'active') {
+      throw new ApiError("O RestGo retornou um vínculo de empresa inválido.", 200, "invalid_response");
+    }
+    return data;
+  }
+
   async login({ email, password, planToken }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
     const generation = ++this.generation;
     const response = await fetchResponse("/auth/attendant/token", {
@@ -227,8 +274,9 @@ export class RestGoApi {
       throw error;
     }
     const credentials = await json<AuthSession>(response);
+    const account = await this.companyAccount(credentials, signal);
     this.assertSession(generation);
-    const session = { ...credentials, planToken: planToken?.trim() || undefined };
+    const session = { ...credentials, account, planToken: account.role === 'legacy' ? planToken?.trim() || undefined : undefined };
     this.sessionEndMessage = "";
     this.setSession(session);
     return session;
@@ -238,7 +286,7 @@ export class RestGoApi {
     if (this.refreshing?.token === session.refreshToken) return this.refreshing.exchange;
     const exchange = checkedResponse("/auth/refresh", {
       method: "POST", body: { refreshToken: session.refreshToken },
-    }).then(async (response) => ({ ...await json<AuthSession>(response), planToken: session.planToken }));
+    }).then(async (response) => ({ ...await json<AuthSession>(response), planToken: session.planToken, account: session.account }));
     this.refreshing = { token: session.refreshToken, exchange };
     const finish = () => {
       if (this.refreshing?.exchange === exchange) this.refreshing = undefined;
@@ -378,6 +426,14 @@ export class RestGoApi {
       }
     };
     try {
+      // Sessões salvas por uma versão anterior ainda não conhecem o vínculo empresarial.
+      if (this.current && !this.current.account) {
+        let credentials = this.current;
+        if (isExpired(credentials.expiresAt, 1_000)) credentials = await this.refresh(credentials, generation);
+        const account = await this.companyAccount(credentials, signal);
+        this.assertSession(generation);
+        if (this.current) this.setSession({ ...this.current, account, planToken: account.role === 'legacy' ? this.current.planToken : undefined });
+      }
       let isMaster: boolean | undefined;
       try {
         const { user } = await this.read<{ user: AuthUser }>("/auth/session", { signal });
@@ -491,18 +547,24 @@ export class RestGoApi {
     return ['image/jpeg', 'image/png', 'image/webp'].includes(image.type) ? image : null;
   }
 
-  contactAvatar(slug: string, chatJid: string): Promise<string | null> {
+  contactAvatar(slug: string, chatJid: string, failed?: ContactPhoto): Promise<ContactPhoto> {
     const key = `${slug}\u0000${chatJid}`;
     const cached = this.contactAvatars.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.photo;
+    if (cached && cached.expiresAt > Date.now() && (!failed || cached.result !== failed)) return cached.photo;
 
-    const entry = {
+    const entry: ContactPhotoEntry = {
       expiresAt: Date.now() + 5 * 60_000,
       photo: this.data<{ avatarUrl: string | null }>(query(whatsapp(slug, "/contacts/avatar"), { chatJid }), { timeout: 8_000 })
-        .then(result => result.avatarUrl)
+        .then(result => ({ url: result.avatarUrl }))
         .catch(error => {
-          if (!(error instanceof ApiError && error.status === 404)) entry.expiresAt = Date.now() + 15_000;
-          return null;
+          if (error instanceof ApiError && [400, 401, 403, 404].includes(error.status)) return { url: null };
+          const delay = Math.max(60, error instanceof ApiError ? error.retryAfter ?? 0 : 0);
+          entry.expiresAt = Date.now() + delay * 1_000;
+          return { url: cached?.result?.url ?? null, retryAt: entry.expiresAt };
+        })
+        .then(result => {
+          entry.result = result;
+          return result;
         }),
     };
     this.contactAvatars.delete(key);

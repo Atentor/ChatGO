@@ -32,6 +32,17 @@
   color: var(--muted); background: none; font-size: .87rem; font-weight: 620;
 }
 .master-tabs button[aria-pressed="true"] { color: var(--purple-dark); border-bottom-color: var(--purple); }
+.master-tabs { flex-wrap: wrap; }
+.company-settings h2 { margin-bottom: 1rem; font-size: 1.22rem; }
+.company-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; align-items: start; }
+.company-forms form { display: grid; gap: 1rem; padding: 1.15rem; background: var(--white); border: 1px solid var(--line); border-radius: .9rem; }
+.company-forms h3 { font-size: 1rem; }
+.company-forms .button { justify-self: start; }
+.company-invitation { display: grid; gap: .6rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.company-invitation small, .company-result { color: var(--muted); font-size: .83rem; line-height: 1.5; }
+.invite-sectors { display: grid; gap: .4rem; min-width: 0; max-height: 12rem; overflow: auto; padding: .6rem; border: 1px solid var(--line); border-radius: .5rem; }
+.invite-sectors legend { padding: 0 .2rem; font-weight: 600; font-size: .9rem; }
+.invite-sectors label { display: flex; align-items: center; gap: .4rem; font-size: .85rem; overflow-wrap: anywhere; }
 .master-metrics, .master-lists { display: grid; gap: 1rem; }
 .master-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
 .master-metric {

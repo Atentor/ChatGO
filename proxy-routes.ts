@@ -1,6 +1,7 @@
 // Caminhos relativos à raiz do RestGo. O Vite e a imagem Caddy usam a mesma lista.
 const routes: Record<string, string[]> = {
   GET: [
+    '/whatsapp/chatgo/account',
     '/auth/session', '/auth/attendant/session', '/realtime',
     '/storage/files/:uuid/download', '/whatsapp/sessions', '/whatsapp/notifications/key',
     '/whatsapp/master/departments', '/whatsapp/master/attendants', '/whatsapp/master/attendant-users',
@@ -10,12 +11,14 @@ const routes: Record<string, string[]> = {
     '/whatsapp/:slug/messages/:id', '/whatsapp/:slug/messages/:id/media', '/whatsapp/:slug/contacts', '/whatsapp/:slug/contacts/avatar',
   ],
   POST: [
+    '/whatsapp/chatgo/register', '/whatsapp/chatgo/accept', '/whatsapp/chatgo/confirmation', '/whatsapp/chatgo/invitations', '/whatsapp/master/sessions',
     '/auth/attendant/token', '/auth/refresh', '/auth/logout', '/realtime/token',
     '/whatsapp/master/attendants', '/whatsapp/master/departments', '/whatsapp/master/sessions/:slug/connect',
     '/whatsapp/:slug/attendance/:id/claim', '/whatsapp/:slug/messages', '/whatsapp/:slug/messages/:id/read',
     '/whatsapp/:slug/presence', '/whatsapp/:slug/contacts',
   ],
   PUT: [
+    '/whatsapp/chatgo/plan',
     '/whatsapp/master/attendants/:uuid', '/whatsapp/master/departments/:id',
     '/whatsapp/:slug/attendance', '/whatsapp/:slug/contacts/:id', '/whatsapp/:slug/notifications/subscription',
   ],

@@ -16,6 +16,14 @@ export interface AuthSession {
   refreshExpiresAt: string;
   user: AuthUser;
   planToken?: string;
+  account?: ChatGoAccount;
+}
+
+export interface ChatGoAccount {
+  role: 'owner' | 'attendant' | 'legacy';
+  status: 'active' | 'pending' | 'pending_email';
+  companyId?: number;
+  companyName?: string;
 }
 
 export type AttendanceView = 'mine' | 'queue' | 'history';

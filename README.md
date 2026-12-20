@@ -24,7 +24,16 @@ npm run dev
 
 Abra a URL que o Vite mostrar no terminal. Reinicie o Vite se alterar as variáveis.
 
-Entre com uma conta ativa do RestGo cadastrada como atendente ativo e vinculada a pelo menos um setor ativo. Se o vínculo for removido ou desativado, o ChatGO encerra a sessão. Se houver validação de plano, informe o token correspondente no formulário de login. O login, as permissões e as sessões de WhatsApp são administrados no RestGo.
+### Cadastro de empresas e atendentes
+
+Para usar uma central compartilhada entre empresas, atualize o RestGo com a migração `000124`. Configure o SMTP para confirmação do e-mail e selecione uma regra em **WhatsApp → Configurações → Acesso a todas as sessões**.
+
+1. Na tela de login, clique em **Criar uma conta → Empresa**. Informe nome da empresa, seu nome, e-mail, senha e token do plano. Abra o link de confirmação enviado por e-mail e entre com e-mail e senha.
+2. No **Painel master → Empresa**, crie um canal com um nome e um identificador. Selecione o canal e use **Reconectar WhatsApp** para parear o telefone. A aba **Empresa** também permite atualizar o token do plano.
+3. Em **Convidar atendente**, informe o e-mail da pessoa, selecione os setores e envie o código gerado a ela. O código pode ser usado uma vez, dentro de sete dias, pela conta com aquele e-mail.
+4. O atendente escolhe **Criar uma conta → Atendente**, informa os dados pessoais e o código. Também pode criar a conta primeiro e usar **Aceitar convite** no login posteriormente. A conta fica pendente até receber o vínculo. A empresa configura a equipe em **Atendentes** e **Setores**.
+
+O atendente entra com e-mail e senha. O RestGo guarda o token do plano da empresa e o usa para validar o acesso aos canais. Os canais, setores e atendimentos disponíveis dependem da empresa e das permissões da conta. Nas centrais legadas, o login continua exigindo uma conta ativa vinculada a um atendente e setor ativos. Quando houver validação de plano individual, use **Acesso legado com token individual**.
 
 ## Operação
 
@@ -50,13 +59,13 @@ Fechar a aba mantém a inscrição durante a validade da sessão no RestGo. Sair
 
 ## Painel master
 
-No RestGo com a migração `000122` aplicada, abra **WhatsApp → Atendentes**, edite o cadastro e marque **Usuário master**. Ao entrar no ChatGO, esse atendente abre diretamente o painel. Os botões **Atendimentos**, **Contatos** e **Painel master** na barra lateral permitem alternar entre as áreas.
+O responsável pela empresa acessa o painel master ao entrar no ChatGO. Para habilitar um atendente na central legada, use **WhatsApp → Atendentes** no RestGo com a migração `000122`, edite o cadastro e marque **Usuário master**. Os botões **Atendimentos**, **Contatos** e **Painel master** na barra lateral permitem alternar entre as áreas.
 
 - **Visão geral** mostra a fila dos seus setores, seus atendimentos em andamento e seus encerramentos no canal selecionado. Clique em um indicador para abrir a lista completa na central ou em um contato para abrir a conversa. Acima de 50 registros o indicador exibe **50+**. Nesse caso, a distribuição por setor considera os primeiros 50 registros da fila.
-- **Atendentes** permite vincular uma conta ativa do RestGo ao atendimento. Clique em **Adicionar atendente**, busque a conta por nome ou e-mail, selecione os setores e salve. Use **Editar** para alterar a assinatura exibida nas mensagens, os setores ou a situação do atendente.
+- **Atendentes** mostra a equipe e permite alterar a assinatura, os setores e a situação do atendente. Na empresa, clique em **Convidar atendente** para gerar o código de entrada nos setores selecionados. Na central legada, **Adicionar atendente** permite buscar uma conta ativa por nome ou e-mail e vinculá-la aos setores.
 - **Setores** permite criar e editar setores, definir nome e descrição, ativar ou desativar um setor e consultar os atendentes vinculados. Marque **Somente meus setores** para filtrar a lista.
 
-Os cadastros de atendentes e setores valem para toda a central, inclusive quando nenhum canal está selecionado. Essas duas abas exigem o RestGo com as rotas operacionais `/whatsapp/master/`. Desativar um atendente ou seu último setor ativo encerra o acesso dele ao ChatGO. A concessão do perfil master continua disponível no painel administrativo do RestGo.
+Os cadastros de atendentes e setores valem para os canais da empresa, inclusive quando nenhum canal está selecionado. Nas centrais legadas, a gestão continua abrangendo a equipe legada. Essas duas abas exigem o RestGo com as rotas operacionais `/whatsapp/master/`. Desativar um atendente ou seu último setor ativo encerra o acesso dele ao ChatGO.
 
 O ChatGO consulta o perfil ao entrar, ao voltar à aba e durante o uso. Se o RestGo retirar o perfil master, a próxima verificação fecha o painel e o atendente continua na central enquanto seu vínculo estiver ativo. Versões anteriores do RestGo que oferecem login de atendente e ainda omitem `user.isMaster` abrem a central de atendimento habitual.
 

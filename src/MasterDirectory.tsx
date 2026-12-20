@@ -10,11 +10,12 @@ function searchable(text: string) {
   return text.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{M}/gu, '')
 }
 
-export function MasterDirectory({ api, departments, attendants, onSaved }: {
+export function MasterDirectory({ api, departments, attendants, onSaved, onInvite }: {
   api: RestGoApi
   departments: MasterDepartment[]
   attendants: MasterAttendant[]
   onSaved: () => void
+  onInvite?: () => void
 }) {
   const [search, setSearch] = useState('')
   const [sector, setSector] = useState('')
@@ -44,7 +45,7 @@ export function MasterDirectory({ api, departments, attendants, onSaved }: {
           {departments.map(item => <option key={item.id} value={item.id}>{item.name}{!item.active && ' (inativo)'}</option>)}
         </select>
         <button className="button button-primary" type="button" disabled={!departments.length}
-          onClick={() => openEditor('new')}><UserPlus size={16} aria-hidden="true" />Adicionar atendente</button>
+          onClick={onInvite ?? (() => openEditor('new'))}><UserPlus size={16} aria-hidden="true" />{onInvite ? 'Convidar atendente' : 'Adicionar atendente'}</button>
       </div>
       {notice && <p className="master-staff-notice" role="status">{notice}</p>}
       {!departments.length && <p className="master-staff-note">Cadastre um setor na aba Setores para adicionar atendentes.</p>}

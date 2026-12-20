@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Headset } from 'lucide-react'
-import type { RestGoApi } from './api'
+import type { ContactPhoto, RestGoApi } from './api'
 import { avatarTone, initials } from './format'
 
 export function AvatarImage({ src }: { src?: string | null }) {
@@ -29,28 +29,45 @@ export function useAccountAvatar(api: RestGoApi, path?: string | null) {
   return image?.path === path ? image?.url : undefined
 }
 
-export function useContactAvatar(api: RestGoApi, slug: string, jid: string, enabled = true) {
-  const [image, setImage] = useState<{ slug: string; jid: string; url: string | null }>()
+export function ContactImage({ api, slug, jid, enabled }: {
+  api: RestGoApi; slug: string; jid: string; enabled: boolean
+}) {
+  const [image, setImage] = useState<{ slug: string; jid: string; photo: ContactPhoto }>()
+  const [failure, setFailure] = useState<typeof image>()
+  const current = image?.slug === slug && image.jid === jid ? image : undefined
   useEffect(() => {
     if (!enabled || !slug || !/@(?:s\.whatsapp\.net|lid)$/.test(jid)) return
     let active = true
-    void api.contactAvatar(slug, jid).then(url => {
-      if (active) setImage({ slug, jid, url })
-    })
-    return () => { active = false }
-  }, [api, enabled, jid, slug])
-  return image?.slug === slug && image.jid === jid ? image.url : null
+    let timer: ReturnType<typeof setTimeout>
+    async function load(failed?: ContactPhoto) {
+      const photo = await api.contactAvatar(slug, jid, failed)
+      if (!active) return
+      setImage({ slug, jid, photo })
+      if (photo.retryAt) timer = setTimeout(() => void load(), Math.max(0, photo.retryAt - Date.now()))
+    }
+    if (failure?.slug === slug && failure.jid === jid) {
+      timer = setTimeout(() => void load(failure.photo), Math.max(60_000, (failure.photo.retryAt ?? 0) - Date.now()))
+    } else {
+      void load()
+    }
+    return () => { active = false; clearTimeout(timer) }
+  }, [api, enabled, jid, slug, failure])
+  if (!current?.photo.url || current === failure) return null
+  return <img className="avatar-image" src={current.photo.url} alt="" referrerPolicy="no-referrer"
+    onError={() => setFailure(current)} />
 }
 
-export function Avatar({ name, seed, size = 'normal', src }: {
+export function Avatar({ name, seed, size = 'normal', src, children }: {
   name: string
   seed: string
   size?: 'normal' | 'small'
   src?: string | null
+  children?: React.ReactNode
 }) {
   return <span className={`avatar avatar-${avatarTone(seed)} avatar-${size}`} aria-hidden="true">
     {initials(name) || <Headset size={16} />}
     <AvatarImage src={src} />
+    {children}
   </span>
 }
 
@@ -67,13 +84,12 @@ export function ContactAvatar({ api, slug, jid, name, online, size }: {
   useEffect(() => {
     if (!target.current) return
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return
-      observer.disconnect()
-      setVisible(true)
+      setVisible(entry.isIntersecting)
     })
     observer.observe(target.current)
     return () => observer.disconnect()
   }, [])
-  const url = useContactAvatar(api, slug, jid, visible && online)
-  return <span className="contact-avatar-slot" ref={target}><Avatar name={name} seed={jid} size={size} src={url} /></span>
+  return <span className="contact-avatar-slot" ref={target}><Avatar name={name} seed={jid} size={size}>
+    <ContactImage api={api} slug={slug} jid={jid} enabled={visible && online} />
+  </Avatar></span>
 }

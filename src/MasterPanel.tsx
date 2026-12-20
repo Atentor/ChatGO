@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight, CheckCheck, ChevronRight, Clock3, Headset, Inbox,
+  ArrowUpRight, Building2, CheckCheck, ChevronRight, Clock3, Headset, Inbox,
   LayoutDashboard, ListChecks, LoaderCircle, Network, QrCode, RefreshCw, UsersRound,
   type LucideIcon,
 } from 'lucide-react'
@@ -8,6 +8,7 @@ import { ContactAvatar } from './Avatar'
 import { MasterDirectory } from './MasterDirectory'
 import { MasterDepartments } from './MasterDepartments'
 import { MasterPairingDialog } from './MasterPairingDialog'
+import { CompanySettings } from './CompanySettings'
 import { ApiError, type RestGoApi } from './api'
 import type { Attendance, AttendanceHistory, AttendanceView, ListPage } from './contracts'
 import { activityTime, displayNumber, errorText } from './format'
@@ -17,7 +18,7 @@ import './master.css'
 type Row = Attendance | AttendanceHistory
 type OpenView = (view: AttendanceView, row?: Row) => void
 type PanelData = { tab: 'overview'; overview: MasterOverview } | { tab: 'management'; departments: MasterDepartment[]; attendants: MasterAttendant[] }
-type PanelTab = 'overview' | 'team' | 'departments'
+type PanelTab = 'overview' | 'team' | 'departments' | 'company'
 
 function Metric({ page, label, icon: Icon, tone, onClick }: {
   page: ListPage<Row>
@@ -96,16 +97,18 @@ export function MasterPanel({ api, slug, channelName, online, revision, channels
   onConnected: () => void
   onOpenView: OpenView
 }) {
-  const [tab, setTab] = useState<PanelTab>('overview')
+  const [tab, setTab] = useState<PanelTab>(() => !slug && api.session?.account?.role === 'owner' ? 'company' : 'overview')
   const [pairing, setPairing] = useState(false)
-  const mode = tab === 'overview' ? 'overview' : 'management'
+  const company = api.session?.account
+  const companyTab = tab === 'company' && company?.role === 'owner'
+  const mode = companyTab ? 'company' : tab === 'overview' ? 'overview' : 'management'
   const refreshTab = useRef<() => void>(undefined)
   const [data, setData] = useState<PanelData>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!slug && mode === 'overview') return
+    if (mode === 'company' || (!slug && mode === 'overview')) return
     const request = new AbortController()
     let running = false
     let pending = false
@@ -125,7 +128,7 @@ export function MasterPanel({ api, slug, channelName, online, revision, channels
             result = { tab: mode, overview: await loadMasterOverview(api, slug, request.signal) }
           } else {
             const [departments, attendants] = await Promise.all([masterDepartments(api, request.signal), masterAttendants(api, request.signal)])
-            result = { tab: mode, departments, attendants }
+            result = { tab: 'management', departments, attendants }
           }
           if (request.signal.aborted) return
           setData(result)
@@ -166,21 +169,24 @@ export function MasterPanel({ api, slug, channelName, online, revision, channels
             {slug && !online && <button type="button" className="button button-primary" onClick={() => setPairing(true)}>
               <QrCode size={16} aria-hidden="true" />Reconectar WhatsApp
             </button>}
-            <button className="button button-secondary" type="button" disabled={busy} onClick={() => {
+            {!companyTab && <button className="button button-secondary" type="button" disabled={busy} onClick={() => {
               if (mode === 'overview' && (!slug || channelsError)) onReloadChannels()
               else refreshTab.current?.()
-            }}><RefreshCw size={15} className={busy ? 'spin' : ''} aria-hidden="true" /> Atualizar</button>
+            }}><RefreshCw size={15} className={busy ? 'spin' : ''} aria-hidden="true" /> Atualizar</button>}
           </div>
         </header>
         <div className="master-tabs" role="group" aria-label="Seções do painel master">
           <button type="button" aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}><LayoutDashboard size={16} aria-hidden="true" />Visão geral</button>
           <button type="button" aria-pressed={tab === 'team'} onClick={() => setTab('team')}><UsersRound size={16} aria-hidden="true" />Atendentes</button>
           <button type="button" aria-pressed={tab === 'departments'} onClick={() => setTab('departments')}><Network size={16} aria-hidden="true" />Setores</button>
+          {company?.role === 'owner' && <button type="button" aria-pressed={companyTab} onClick={() => setTab('company')}><Building2 size={16} aria-hidden="true" />Empresa</button>}
         </div>
-        {failure ? <p className="inline-error" role="alert">{failure}</p>
+        {companyTab ? <CompanySettings api={api} name={company?.companyName} onChannelsChanged={onReloadChannels} />
+          : failure ? <p className="inline-error" role="alert">{failure}</p>
           : channelLoading || ((slug || mode === 'management') && !activeData) ? <p className="master-status" role="status"><LoaderCircle size={20} className="spin" />Carregando painel…</p>
           : activeData?.tab === 'management' ? (tab === 'team'
-            ? <MasterDirectory api={api} departments={activeData.departments} attendants={activeData.attendants} onSaved={() => refreshTab.current?.()} />
+            ? <MasterDirectory api={api} departments={activeData.departments} attendants={activeData.attendants} onSaved={() => refreshTab.current?.()}
+                onInvite={company?.role === 'owner' ? () => setTab('company') : undefined} />
             : <MasterDepartments api={api} departments={activeData.departments} attendants={activeData.attendants} onSaved={() => refreshTab.current?.()} />)
           : !slug ? <p className="master-status" role="status"><Inbox size={23} />Nenhum canal de WhatsApp disponível para a sua conta.</p>
           : overview && <>

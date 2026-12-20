@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type RestGoApi } from './api'
-import { useContactAvatar } from './Avatar'
+import { ContactImage } from './Avatar'
 import { ChatPanel, type ChatAction, type ChatDraftStore, type ChatSendInput } from './ChatPanel'
 import { SaveContactDialog } from './SaveContactDialog'
 import type { Attendance, ConversationAttendance, RealtimeEvent, SharedContact, WhatsAppMessage } from './contracts'
@@ -62,7 +62,6 @@ export function ConversationPane({
   onBack, onClaim, onReopen, onTransfer, onClose, onContactSaved,
 }: ConversationPaneProps) {
   const { slug, jid } = chat
-  const contactPhoto = useContactAvatar(api, slug, jid, providerOnline !== false)
   const [messages, setMessages] = useState<WhatsAppMessage[]>([])
   const [cursor, setCursor] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -260,7 +259,8 @@ export function ConversationPane({
   return (
     <>
       <ChatPanel
-        title={statusCurrent?.contactName || chat.name} avatarUrl={contactPhoto} subtitle={subtitle} status={status}
+        title={statusCurrent?.contactName || chat.name}
+        contactPhoto={<ContactImage api={api} slug={slug} jid={jid} enabled={providerOnline !== false} />} subtitle={subtitle} status={status}
         messages={messages} loading={loading} error={historyError}
         hasMore={Boolean(cursor)} loadingMore={loadingMore}
         onLoadMore={() => { void loadMore() }}

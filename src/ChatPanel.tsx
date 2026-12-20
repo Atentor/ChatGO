@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ClipboardEvent, FormEvent, KeyboardEvent, UIEvent } from 'react';
+import type { ClipboardEvent, FormEvent, KeyboardEvent, ReactNode, UIEvent } from 'react';
 import {
   ArrowDown, ArrowLeft, ArrowRightLeft, Check, CheckCheck, ChevronDown, ChevronUp,
   CircleAlert, CircleCheck, Clock3, Download, FileText, Image, LoaderCircle,
@@ -7,7 +7,6 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ApiError, attachmentKind } from './api';
-import { AvatarImage } from './Avatar';
 import { EmojiTrigger } from './EmojiTrigger';
 import type { SharedContact, WhatsAppMessage } from './contracts';
 import { attachmentLabel, displayNumber, errorText, initials, splitMessageSignature } from './format';
@@ -38,7 +37,7 @@ type LoadMedia = (id: number, signal: AbortSignal) => Promise<Blob>;
 
 interface ChatPanelProps {
   title: string;
-  avatarUrl?: string | null;
+  contactPhoto?: ReactNode;
   subtitle?: string;
   status?: { label: string; tone?: 'green' | 'purple' | 'amber' | 'neutral' };
   messages: ChatMessage[];
@@ -478,7 +477,7 @@ const MessageItem = memo(function MessageItem({
 });
 
 export function ChatPanel({
-  title, avatarUrl, subtitle, status, messages, loading, error, hasMore, loadingMore, onLoadMore,
+  title, contactPhoto, subtitle, status, messages, loading, error, hasMore, loadingMore, onLoadMore,
   onRetryHistory, onBack, actions = [], canCompose, composeHint, composerKey = title,
   draftStore, typing, onTyping, onSend, loadMedia, onAddContact,
 }: ChatPanelProps) {
@@ -784,7 +783,7 @@ export function ChatPanel({
         )}
         <span className="chat-contact-avatar" aria-hidden="true">
           {who || <MessageCircle size={20} />}
-          <AvatarImage src={avatarUrl} />
+          {contactPhoto}
         </span>
         <div className="chat-contact">
           <h2 title={title}>{title}</h2>
