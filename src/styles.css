@@ -144,11 +144,6 @@ svg { flex: none; }
 .input-icon { display: flex; align-items: center; gap: .62rem; color: #746687; }
 .input-icon input { min-height: auto; padding: 0; border: 0; border-radius: 0; outline: 0 !important; }
 .password-toggle { margin: -.38rem -.35rem -.38rem auto; }
-.signin-plan { font-size: .84rem; color: var(--muted); }
-.signin-plan summary { display: inline-flex; align-items: center; gap: .45rem; padding: .15rem 0; }
-.signin-plan summary::-webkit-details-marker { display: none; }
-.signin-plan[open] .form-field { margin-top: .65rem; }
-.signin-plan[open] summary svg:last-child { transform: rotate(180deg); }
 .signin-submit { min-height: 2.78rem; }
 .account-links { display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
 .account-links button { border: 0; padding: .35rem 0; background: transparent; color: var(--purple-dark); font-weight: 600; }

@@ -33,7 +33,7 @@ Para usar uma central compartilhada entre empresas, atualize o RestGo com a migr
 3. Em **Convidar atendente**, informe o e-mail da pessoa, selecione os setores e envie o código gerado a ela. O código pode ser usado uma vez, dentro de sete dias, pela conta com aquele e-mail.
 4. O atendente escolhe **Criar uma conta → Atendente**, informa os dados pessoais e o código. Também pode criar a conta primeiro e usar **Aceitar convite** no login posteriormente. A conta fica pendente até receber o vínculo. A empresa configura a equipe em **Atendentes** e **Setores**.
 
-O atendente entra com e-mail e senha. O RestGo guarda o token do plano da empresa e o usa para validar o acesso aos canais. Os canais, setores e atendimentos disponíveis dependem da empresa e das permissões da conta. Nas centrais legadas, o login continua exigindo uma conta ativa vinculada a um atendente e setor ativos. Quando houver validação de plano individual, use **Acesso legado com token individual**.
+O atendente entra com e-mail e senha. O RestGo guarda o token do plano da empresa e o usa para validar o acesso aos canais. Os canais, setores e atendimentos disponíveis dependem da empresa e das permissões da conta. Nas centrais legadas, o login continua exigindo uma conta ativa vinculada a um atendente e setor ativos.
 
 ## Operação
 

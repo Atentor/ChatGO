@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
-  ChevronDown, CircleHelp, Eye, EyeOff, Headset, LoaderCircle, LockKeyhole,
+  Eye, EyeOff, Headset, LoaderCircle, LockKeyhole,
   Mail, MessageCircleMore, ShieldCheck,
 } from 'lucide-react'
 import { ApiError, RestGoApi } from './api'
@@ -83,7 +83,6 @@ function SignIn({ initialError }: { initialError: string }) {
       await api.login({
         email: String(fields.get('email') ?? '').trim(),
         password: String(fields.get('password') ?? ''),
-        planToken: String(fields.get('planToken') ?? '').trim(),
       })
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 'email_confirmation_required') setRegister('confirm')
@@ -124,13 +123,6 @@ function SignIn({ initialError }: { initialError: string }) {
                 </button>
               </span>
             </label>
-            <details className="signin-plan">
-              <summary><CircleHelp size={15} /> Acesso legado com token individual <ChevronDown size={15} /></summary>
-              <label className="form-field">
-                <span>Token de plano</span>
-                <input name="planToken" type="password" autoComplete="off" placeholder="Token fornecido pela empresa" />
-              </label>
-            </details>
             {error && <p className="inline-error" role="alert">{error}</p>}
             <button className="button button-primary signin-submit" type="submit" disabled={busy}>
               {busy ? <><LoaderCircle size={17} className="spin" /> Entrando…</> : 'Entrar'}

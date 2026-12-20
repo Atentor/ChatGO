@@ -15,7 +15,6 @@ export interface AuthSession {
   refreshToken: string;
   refreshExpiresAt: string;
   user: AuthUser;
-  planToken?: string;
   account?: ChatGoAccount;
 }
 

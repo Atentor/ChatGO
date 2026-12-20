@@ -11,7 +11,6 @@ const apiRoot = "/api";
 interface LoginInput {
   email: string;
   password: string;
-  planToken?: string;
 }
 
 interface ListOptions {
@@ -79,6 +78,10 @@ function readStoredSession(): AuthSession | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(sessionKey) ?? "null") as AuthSession | null;
     if (value?.token && value.refreshToken && value.user?.id && Date.parse(value.refreshExpiresAt) > Date.now()) {
+      if ("planToken" in value) {
+        delete value.planToken;
+        sessionStorage.setItem(sessionKey, JSON.stringify(value));
+      }
       return value;
     }
     sessionStorage.removeItem(sessionKey);
@@ -144,7 +147,6 @@ async function checkedResponse(path: string, options?: RequestOptions): Promise<
 function headersFor(session: AuthSession, extras?: HeadersInit): Headers {
   const headers = new Headers(extras);
   headers.set("Authorization", `Bearer ${session.token}`);
-  if ((!session.account || session.account.role === 'legacy') && session.planToken && !headers.has("X-Token")) headers.set("X-Token", session.planToken);
   return headers;
 }
 
@@ -261,7 +263,7 @@ export class RestGoApi {
     return data;
   }
 
-  async login({ email, password, planToken }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
+  async login({ email, password }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
     const generation = ++this.generation;
     const response = await fetchResponse("/auth/attendant/token", {
       method: "POST", body: { email: email.trim(), password, remember: false }, signal,
@@ -276,7 +278,7 @@ export class RestGoApi {
     const credentials = await json<AuthSession>(response);
     const account = await this.companyAccount(credentials, signal);
     this.assertSession(generation);
-    const session = { ...credentials, account, planToken: account.role === 'legacy' ? planToken?.trim() || undefined : undefined };
+    const session = { ...credentials, account };
     this.sessionEndMessage = "";
     this.setSession(session);
     return session;
@@ -286,7 +288,7 @@ export class RestGoApi {
     if (this.refreshing?.token === session.refreshToken) return this.refreshing.exchange;
     const exchange = checkedResponse("/auth/refresh", {
       method: "POST", body: { refreshToken: session.refreshToken },
-    }).then(async (response) => ({ ...await json<AuthSession>(response), planToken: session.planToken, account: session.account }));
+    }).then(async (response) => ({ ...await json<AuthSession>(response), account: session.account }));
     this.refreshing = { token: session.refreshToken, exchange };
     const finish = () => {
       if (this.refreshing?.exchange === exchange) this.refreshing = undefined;
@@ -432,7 +434,7 @@ export class RestGoApi {
         if (isExpired(credentials.expiresAt, 1_000)) credentials = await this.refresh(credentials, generation);
         const account = await this.companyAccount(credentials, signal);
         this.assertSession(generation);
-        if (this.current) this.setSession({ ...this.current, account, planToken: account.role === 'legacy' ? this.current.planToken : undefined });
+        if (this.current) this.setSession({ ...this.current, account });
       }
       let isMaster: boolean | undefined;
       try {
