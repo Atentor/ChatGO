@@ -13,9 +13,34 @@ import { SignUp } from './SignUp'
 const api = new RestGoApi()
 
 export function App() {
+  const [restoring, setRestoring] = useState(!api.session)
+  const [restoreError, setRestoreError] = useState('')
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
   const session = useSyncExternalStore(
     listener => api.subscribeSession(listener),
     () => api.session,
+  )
+
+  useEffect(() => {
+    let active = true
+    void api.restoreSession().catch(failure => {
+      if (active) setRestoreError(errorText(failure))
+    }).finally(() => {
+      if (active) setRestoring(false)
+    })
+    return () => { active = false }
+  }, [restoreAttempt])
+
+  if (restoring || restoreError) return (
+    <main className="workspace-empty session-check" aria-busy={restoring}>
+      <h1>{restoring ? 'Verificando acesso' : 'Sessão indisponível'}</h1>
+      <p role="status">{restoreError || 'Restaurando sua sessão no ChatGO.'}</p>
+      {restoreError && <button className="button button-secondary" onClick={() => {
+        setRestoreError('')
+        setRestoring(true)
+        setRestoreAttempt(attempt => attempt + 1)
+      }}>Tentar novamente</button>}
+    </main>
   )
 
   return session
@@ -61,7 +86,7 @@ function AttendantWorkspace({ user }: { user: AuthUser }) {
     <main className="workspace-empty session-check" aria-busy={!error}>
       <h1>{error ? 'Sessão indisponível' : 'Verificando acesso'}</h1>
       <p role="status">{error || 'Confirmando seu vínculo de atendente no RestGo.'}</p>
-      {error && <button className="button button-secondary" onClick={() => { void api.logout().catch(() => {}) }}>Voltar ao login</button>}
+      {error && <button className="button button-secondary" onClick={() => { void api.logout().catch(failure => setError(errorText(failure))) }}>Voltar ao login</button>}
     </main>
   )
 }

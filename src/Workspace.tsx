@@ -70,6 +70,7 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
   const [chat, setChat] = useState<ConversationSelection>()
   const [operation, setOperation] = useState<Operation>()
   const [notice, setNotice] = useState('')
+  const [signingOut, setSigningOut] = useState(false)
   const [revision, setRevision] = useState(0)
   const [waitingQueue, setWaitingQueue] = useState<{ slug: string; label: string }>()
   const [sync, setSync] = useState(0)
@@ -487,7 +488,10 @@ export function Workspace({ api, user }: { api: RestGoApi; user: AuthUser }) {
           <button className={`rail-button ${section === 'contacts' ? 'rail-active' : ''}`} onClick={() => setSection('contacts')} title="Contatos" aria-label="Contatos" aria-pressed={section === 'contacts'}><BookUser size={21} aria-hidden="true" /></button>
           <div className="rail-account">
             <span title={name} aria-label={name}><Avatar name={name} seed={user.id} size="small" src={accountPhoto} /></span>
-            <button className="rail-button" onClick={() => { void api.logout().catch(() => {}) }} title="Sair da conta" aria-label="Sair da conta"><LogOut size={19} /></button>
+            <button className="rail-button" disabled={signingOut} onClick={() => {
+              setSigningOut(true)
+              void api.logout().catch(failure => setNotice(errorText(failure))).finally(() => setSigningOut(false))
+            }} title="Sair da conta" aria-label="Sair da conta"><LogOut size={19} /></button>
           </div>
         </nav>
         {section === 'master' ? (

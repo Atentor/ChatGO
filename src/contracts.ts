@@ -12,8 +12,9 @@ export interface AuthUser {
 export interface AuthSession {
   token: string;
   expiresAt: string;
-  refreshToken: string;
+  refreshToken?: string;
   refreshExpiresAt: string;
+  browserSessionId?: string;
   user: AuthUser;
   account?: ChatGoAccount;
 }

@@ -7,6 +7,19 @@ import type {
 
 const sessionKey = "chatgo.session.v1";
 const apiRoot = "/api";
+const browserSessionHeaders = { "X-ChatGO-Session": "cookie" };
+
+type BrowserSessionEvent = { action: "login" | "logout"; id: string };
+
+function withBrowserSessionLock<T>(operation: () => Promise<T>): Promise<T> {
+  return navigator.locks ? navigator.locks.request(sessionKey, operation) : operation();
+}
+
+function browserSessionRequest(session?: AuthSession): RequestOptions {
+  const headers = new Headers(browserSessionHeaders);
+  if (session?.browserSessionId) headers.set("X-ChatGO-Session-ID", session.browserSessionId);
+  return { method: "POST", headers, browserSession: true };
+}
 
 interface LoginInput {
   email: string;
@@ -31,6 +44,7 @@ interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   timeout?: number;
+  browserSession?: boolean;
 }
 
 const translatedErrors: Readonly<Record<string, string>> = {
@@ -129,7 +143,7 @@ async function fetchResponse(path: string, options: RequestOptions = {}): Promis
   try {
     return await fetch(`${apiRoot}${path}`, {
       method: options.method ?? "GET", headers, body, signal,
-      cache: "no-store", credentials: "omit", redirect: "error",
+      cache: "no-store", credentials: options.browserSession ? "same-origin" : "omit", redirect: "error",
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
@@ -180,6 +194,17 @@ export class RestGoApi {
   private sessionListeners = new Set<(session: AuthSession | null) => void>();
   private refreshing?: { token: string; exchange: Promise<AuthSession> };
   private contactAvatars = new Map<string, ContactPhotoEntry>();
+  private browserSessionEvents = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(sessionKey);
+
+  constructor() {
+    this.browserSessionEvents?.addEventListener("message", ({ data }: MessageEvent<BrowserSessionEvent>) => {
+      const currentId = this.current?.browserSessionId;
+      if (currentId && data?.id && (data.action === "login" ? currentId !== data.id : currentId === data.id)) {
+        this.generation++;
+        this.setSession(null);
+      }
+    });
+  }
 
   get session(): AuthSession | null {
     return this.current;
@@ -201,7 +226,7 @@ export class RestGoApi {
     this.current = session;
     try {
       if (previousUser && previousUser !== session?.user.id) sessionStorage.removeItem(`chatgo.notifications.history.${previousUser}`);
-      if (session) sessionStorage.setItem(sessionKey, JSON.stringify(session));
+      if (session?.refreshToken) sessionStorage.setItem(sessionKey, JSON.stringify(session));
       else sessionStorage.removeItem(sessionKey);
     } catch {
       // Mantém a sessão em memória se o navegador bloquear o armazenamento.
@@ -263,10 +288,35 @@ export class RestGoApi {
     return data;
   }
 
-  async login({ email, password }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
+  async restoreSession(): Promise<void> {
+    if (this.current || !window.isSecureContext) return;
+    const generation = this.generation;
+    await withBrowserSessionLock(async () => {
+      if (this.current || generation !== this.generation) return;
+      try {
+        const response = await checkedResponse("/auth/refresh", {
+          ...browserSessionRequest(), body: {},
+        });
+        const session = await json<AuthSession>(response);
+        if (generation === this.generation) this.setSession(session);
+      } catch (error) {
+        // Versões anteriores do RestGo respondem 400 a um refresh sem token no JSON.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 401 || error.status === 404 ||
+          error.code === "attendant_required" || error.code === "email_confirmation_required")) return;
+        throw error;
+      }
+    });
+  }
+
+  login(input: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
+    return withBrowserSessionLock(() => this.signIn(input, signal));
+  }
+
+  private async signIn({ email, password }: LoginInput, signal?: AbortSignal): Promise<AuthSession> {
     const generation = ++this.generation;
     const response = await fetchResponse("/auth/attendant/token", {
       method: "POST", body: { email: email.trim(), password, remember: false }, signal,
+      ...(window.isSecureContext && browserSessionRequest()),
     });
     if (!response.ok) {
       const error = await errorFrom(response);
@@ -276,6 +326,9 @@ export class RestGoApi {
       throw error;
     }
     const credentials = await json<AuthSession>(response);
+    if (credentials.browserSessionId) {
+      this.browserSessionEvents?.postMessage({ action: "login", id: credentials.browserSessionId } satisfies BrowserSessionEvent);
+    }
     const account = await this.companyAccount(credentials, signal);
     this.assertSession(generation);
     const session = { ...credentials, account };
@@ -285,11 +338,21 @@ export class RestGoApi {
   }
 
   private exchangeRefreshToken(session: AuthSession): Promise<AuthSession> {
-    if (this.refreshing?.token === session.refreshToken) return this.refreshing.exchange;
-    const exchange = checkedResponse("/auth/refresh", {
-      method: "POST", body: { refreshToken: session.refreshToken },
-    }).then(async (response) => ({ ...await json<AuthSession>(response), account: session.account }));
-    this.refreshing = { token: session.refreshToken, exchange };
+    const key = session.refreshToken ?? session.token;
+    if (this.refreshing?.token === key) return this.refreshing.exchange;
+    const exchange = session.refreshToken
+      ? checkedResponse("/auth/refresh", { method: "POST", body: { refreshToken: session.refreshToken } })
+          .then(async (response) => ({ ...await json<AuthSession>(response), account: session.account }))
+      : withBrowserSessionLock(async () => {
+          if (this.current?.token !== session.token) throw expiredSession();
+          const response = await checkedResponse("/auth/refresh", {
+            ...browserSessionRequest(session), body: {},
+          });
+          const credentials = await json<AuthSession>(response);
+          if (credentials.user.id !== session.user.id) throw expiredSession();
+          return { ...credentials, account: session.account };
+        });
+    this.refreshing = { token: key, exchange };
     const finish = () => {
       if (this.refreshing?.exchange === exchange) this.refreshing = undefined;
     };
@@ -299,8 +362,9 @@ export class RestGoApi {
 
   private async refresh(previous: AuthSession, generation: number): Promise<AuthSession> {
     this.assertSession(generation);
-    if (this.current && this.current.refreshToken !== previous.refreshToken) return this.current;
-    if (isExpired(previous.refreshExpiresAt)) {
+    const version = previous.refreshToken ?? previous.token;
+    if (this.current && (this.current.refreshToken ?? this.current.token) !== version) return this.current;
+    if (previous.refreshToken && isExpired(previous.refreshExpiresAt)) {
       const error = expiredSession();
       this.endSession(error);
       throw error;
@@ -308,11 +372,11 @@ export class RestGoApi {
     try {
       const session = await this.exchangeRefreshToken(previous);
       this.assertSession(generation);
-      if (this.current?.refreshToken === previous.refreshToken) this.setSession(session);
+      if (this.current && (this.current.refreshToken ?? this.current.token) === version) this.setSession(session);
       return session;
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.code === "attendant_required") && generation === this.generation) {
-        if (this.current && this.current.refreshToken !== previous.refreshToken) return this.current;
+        if (this.current && (this.current.refreshToken ?? this.current.token) !== version) return this.current;
         this.endSession(error);
       }
       throw error;
@@ -321,6 +385,21 @@ export class RestGoApi {
 
   async logout(): Promise<void> {
     const session = this.current;
+    const browserSessionId = session?.browserSessionId;
+    if (session && browserSessionId) {
+      await withBrowserSessionLock(async () => {
+        if (this.current?.browserSessionId !== browserSessionId) return;
+        const response = await fetchResponse("/auth/logout", browserSessionRequest(session));
+        if (!response.ok && response.status !== 401) throw await errorFrom(response);
+        this.generation++;
+        this.sessionEndMessage = "";
+        this.setSession(null);
+        if (response.ok) {
+          this.browserSessionEvents?.postMessage({ action: "logout", id: browserSessionId } satisfies BrowserSessionEvent);
+        }
+      });
+      return;
+    }
     this.generation++;
     this.sessionEndMessage = "";
     this.setSession(null);

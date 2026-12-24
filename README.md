@@ -37,6 +37,8 @@ O atendente entra com e-mail e senha. O RestGo guarda o token do plano da empres
 
 ## Operação
 
+O login permanece no mesmo navegador ao fechar e reabrir o ChatGO publicado por HTTPS. Esse recurso requer um RestGo com suporte à sessão de navegador do ChatGO. O prazo de renovação segue `AUTH_REFRESH_TOKEN_TTL_HOURS` no RestGo. **Sair da conta** encerra a sessão no navegador. Um reinício do RestGo também exige novo login.
+
 - **Fila** mostra atendimentos disponíveis nos setores do atendente. Selecione uma conversa e clique em **Assumir**.
 - **Meus** mostra os atendimentos atribuídos à sua conta. Use **Novo** para iniciar pelo número internacional ou abra uma conversa para responder, transferir ou encerrar.
 - **Transferir** permite escolher a fila de um setor ativo ou um atendente vinculado ao setor.
