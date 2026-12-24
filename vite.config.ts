@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import { allowsProxyRequest } from './proxy-routes.ts'
+import { browserSessionProxy } from './browser-session-proxy.ts'
 
 function requireEnv(env: Record<string, string>, name: string) {
   const value = env[name]?.trim()
@@ -9,7 +10,7 @@ function requireEnv(env: Record<string, string>, name: string) {
 }
 
 export default defineConfig(({ command, mode, isPreview }) => {
-  const plugins = [react()]
+  const plugins = react()
   if (command === 'build') {
     return { plugins, build: { license: { fileName: 'THIRD-PARTY-LICENSES.txt' } } }
   }
@@ -34,6 +35,11 @@ export default defineConfig(({ command, mode, isPreview }) => {
       target,
       changeOrigin: upstream.protocol === 'https:' || !loopback,
       ws: true,
+      configure(proxy) {
+        proxy.on('proxyReq', request => request.removeHeader('cookie'))
+        proxy.on('proxyReqWs', request => request.removeHeader('cookie'))
+        proxy.on('proxyRes', response => { delete response.headers['set-cookie'] })
+      },
       bypass(req) {
         const path = (req.url ?? '').split('?', 1)[0].slice('/api'.length)
         if (!allowsProxyRequest(req.method ?? '', path) || (req.headers.upgrade && path !== '/realtime')) return false
@@ -43,6 +49,12 @@ export default defineConfig(({ command, mode, isPreview }) => {
   }
 
   const options = { host, port, strictPort: true, proxy }
+  const handleBrowserSession = browserSessionProxy(target)
+  plugins.push({
+    name: 'chatgo-browser-session',
+    configureServer(server) { server.middlewares.use(handleBrowserSession) },
+    configurePreviewServer(server) { server.middlewares.use(handleBrowserSession) },
+  })
   return isPreview ? { plugins, preview: options } : { plugins, server: options }
 })
 

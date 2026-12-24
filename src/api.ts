@@ -300,7 +300,6 @@ export class RestGoApi {
         const session = await json<AuthSession>(response);
         if (generation === this.generation) this.setSession(session);
       } catch (error) {
-        // Versões anteriores do RestGo respondem 400 a um refresh sem token no JSON.
         if (error instanceof ApiError && (error.status === 400 || error.status === 401 || error.status === 404 ||
           error.code === "attendant_required" || error.code === "email_confirmation_required")) return;
         throw error;

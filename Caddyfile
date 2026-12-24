@@ -8,6 +8,8 @@
 (restgo) {
 	reverse_proxy {args[0]} {$RESTGO_URL} {
 		header_up Host {upstream_hostport}
+		header_up -Cookie
+		header_down -Set-Cookie
 	}
 }
 
@@ -23,6 +25,12 @@ http://:{$CHATGO_PORT:8080} {
 				not path /realtime
 			}
 			respond @unexpectedUpgrade 404
+			@browserSession {
+				method POST
+				path /auth/attendant/token /auth/refresh /auth/logout
+				header X-ChatGO-Session cookie
+			}
+			reverse_proxy @browserSession unix//run/chatgo/session.sock
 			import proxy-allowlist.caddy
 			respond 404
 		}

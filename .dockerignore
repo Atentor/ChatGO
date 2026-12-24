@@ -4,6 +4,8 @@
 !tsconfig.json
 !vite.config.ts
 !proxy-routes.ts
+!browser-session-proxy.ts
+!session-server.ts
 !index.html
 !src/
 !src/**
