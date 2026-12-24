@@ -790,28 +790,30 @@ export function ChatPanel({
           {subtitle && <p title={subtitle}>{subtitle}</p>}
         </div>
         {status && <span className={`chat-contact-status chat-status-${status.tone ?? 'neutral'}`}>{status.label}</span>}
-        <button
-          type="button"
-          className={`chat-icon-button chat-search-toggle${searchOpen ? ' is-active' : ''}`}
-          aria-expanded={searchOpen}
-          aria-label={searchOpen ? 'Fechar busca na conversa' : 'Buscar na conversa'}
-          title="Buscar na conversa"
-          onClick={toggleSearch}
-        >
-          <Search size={19} />
-        </button>
-        {actions.length > 0 && (
-          <div className="chat-actions">
-            {actions.map((action) => {
-              const Icon = action.icon ?? actionIcon(action.key);
-              return (
-                <button type="button" className={`chat-action chat-action-${action.tone ?? 'neutral'}`} key={action.key} onClick={action.onClick} disabled={action.disabled}>
-                  <Icon size={17} /> <span>{action.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="chat-header-controls">
+          <button
+            type="button"
+            className={`chat-icon-button chat-search-toggle${searchOpen ? ' is-active' : ''}`}
+            aria-expanded={searchOpen}
+            aria-label={searchOpen ? 'Fechar busca na conversa' : 'Buscar na conversa'}
+            title="Buscar na conversa"
+            onClick={toggleSearch}
+          >
+            <Search size={19} />
+          </button>
+          {actions.length > 0 && (
+            <div className="chat-actions">
+              {actions.map((action) => {
+                const Icon = action.icon ?? actionIcon(action.key);
+                return (
+                  <button type="button" className={`chat-action chat-action-${action.tone ?? 'neutral'}`} key={action.key} onClick={action.onClick} disabled={action.disabled}>
+                    <Icon size={17} /> <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </header>
 
       {searchOpen && (

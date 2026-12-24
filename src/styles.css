@@ -501,6 +501,15 @@ svg { flex: none; }
   .header-queue-alert:not(:empty) { grid-column: 1 / -1; margin-left: 0; }
   .queue-waiting-button { width: 100%; }
 }
+@media (max-width: 760px), (pointer: coarse) {
+  /* Keep focused controls readable in iOS Safari, including component-specific fields. */
+  input:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="password"], [type="tel"], [type="url"], [type="number"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
